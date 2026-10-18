@@ -2952,7 +2952,7 @@ module ocn_time_integration_split
                                  tidalDirectColumnThicknessTendency)
         tidalDirectLayerThicknessTendency(:,:) = 0.0_RKIND
         tidalDirectColumnThicknessTendency(:) = 0.0_RKIND
-        do iCell=1, nCells
+        do iCell=1, nCellsAll
           ! artificially assumes boolean mask for now, could generalize to tappered sponge layer
           if (tidalInputMask(iCell) == 1.0_RKIND) then
             ! compute total depth for relative thickness contribution
