@@ -356,6 +356,7 @@ module seq_diag_mct
   integer :: index_x2g_Foxo_ismf_h
   integer :: index_g2x_Sg_icemask_floating
   integer :: index_g2x_Fogg_hcond
+  integer :: index_g2x_Fogg_ismf_removed
 
   integer :: index_x2o_Foxx_rofl_16O
   integer :: index_x2o_Foxx_rofi_16O
@@ -1326,13 +1327,14 @@ contains
   !
   ! !INTERFACE: ------------------------------------------------------------------
 
-  subroutine seq_diag_glc_mct( glc, frac_g, infodata, do_x2g, do_g2x )
+  subroutine seq_diag_glc_mct( glc, frac_g, infodata, do_x2g, do_g2x, glc_step )
 
     type(component_type)    , intent(in) :: glc    ! component type for instance1
     type(mct_aVect)         , intent(in) :: frac_g ! frac bundle (may not be used / needed here) 
     type(seq_infodata_type) , intent(in) :: infodata
     logical                 , intent(in), optional :: do_x2g
     logical                 , intent(in), optional :: do_g2x
+    logical                 , intent(in), optional :: glc_step ! glc ran in this step
 
     !EOP
 
@@ -1385,6 +1387,7 @@ contains
        index_x2g_Foxo_ismf_h = mct_aVect_indexRA(x2g_g,'Foxo_ismf_h',perrWith='quiet')
        index_g2x_Sg_icemask_floating = mct_aVect_indexRA(g2x_g,'Sg_icemask_floating',perrWith='quiet')
        index_g2x_Fogg_hcond = mct_aVect_indexRA(g2x_g,'Fogg_hcond',perrWith='quiet')
+       index_g2x_Fogg_ismf_removed = mct_aVect_indexRA(g2x_g,'Fogg_ismf_removed',perrWith='quiet')
 
     end if
 
@@ -1406,6 +1409,24 @@ contains
        end do
 
        budg_dataL(f_hioff,ic,ip) = -budg_dataL(f_wioff,ic,ip)*shr_const_latice
+
+       ! With the melt cap, the ocean's melt reaches glc as the fractions of
+       ! glc's export it melted, and Foxo_ismf carries only refreezing and
+       ! frazil.  glc reports the mass it removed for that melt, as a rate
+       ! over its coupling interval, in the step it ran; count it once for
+       ! each ocean sample in glc's import, as for Foxo_ismf.  Any melt glc
+       ! could not remove is left as a residual in the budget.
+       if (index_g2x_Fogg_ismf_removed /= 0 .and. present(glc_step)) then
+          if (glc_step) then
+             ic = c_glc_gs
+             x2gacc_gx_cnt_avg = prep_glc_get_x2gacc_gx_cnt_avg()
+             do n=1,lSize
+                ca_g = dom_g%data%rAttr(kArea,n)
+                nf = f_wpolar; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
+                     - ca_g*g2x_g%rAttr(index_g2x_Fogg_ismf_removed,n)*x2gacc_gx_cnt_avg
+             end do
+          end if
+       end if
 
     endif ! end do fields from glc to coupler (g2x_)
 

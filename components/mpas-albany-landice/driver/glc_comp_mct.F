@@ -2157,6 +2157,7 @@ contains
    real (kind=RKIND), dimension(:), pointer :: bedTopography
    real (kind=RKIND), dimension(:), pointer :: basalConductiveFlux
    real (kind=RKIND), dimension(:), pointer :: oceanMeltThicknessSent
+   real (kind=RKIND), dimension(:), pointer :: oceanMeltRemovedThickness
    integer, dimension(:), pointer :: cellMask
    integer, pointer :: oceanMeltExportParity
    logical, pointer :: config_ocean_melt_fraction_coupling
@@ -2197,6 +2198,7 @@ contains
          call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
          call mpas_pool_get_array(thermalPool, 'basalConductiveFlux', basalConductiveFlux)
          call mpas_pool_get_array(geometryPool, 'oceanMeltExportParity', oceanMeltExportParity)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltRemovedThickness', oceanMeltRemovedThickness)
          if (oceanMeltExportParity < 0) then
             call mpas_pool_get_array(geometryPool, 'oceanMeltThicknessSentNegative', oceanMeltThicknessSent)
          else
@@ -2279,6 +2281,18 @@ contains
                else
                   g2x_g(index_g2x_Fogg_ismf_avail, n) = 0.0_RKIND
                   g2x_g(index_g2x_Sg_ismf_parity, n) = 0.0_RKIND
+               endif
+            endif
+
+            ! the mass of floating ice removed in this run for the ocean's melt
+            ! over the last interval, per unit area and per second of the coupling
+            ! interval, so the coupler's budget sees what glc actually took up
+            if (index_g2x_Fogg_ismf_removed > 0) then
+               if (config_ocean_melt_fraction_coupling) then
+                  g2x_g(index_g2x_Fogg_ismf_removed, n) = config_ice_density * oceanMeltRemovedThickness(i) &
+                                                        / real(glc_cpl_dt, RKIND)
+               else
+                  g2x_g(index_g2x_Fogg_ismf_removed, n) = 0.0_RKIND
                endif
             endif
 
