@@ -1781,6 +1781,11 @@ module li_time_integration_fe_rk
          ', removed ', globalSums(2), ', shortfall ', globalSums(3)
       call mpas_log_write(trim(message))
 
+      ! melt that the cells' ice could not cover becomes debt, repaid from
+      ! floating ice: the cell's own first, then its neighbors'
+      call repay_ocean_melt_debt(domain, err_tmp)
+      err = ior(err, err_tmp)
+
       ! the thickness and tracers changed on owned cells
       call mpas_dmpar_field_halo_exch(domain, 'thickness')
       call mpas_dmpar_field_halo_exch(domain, 'layerThickness')
@@ -1793,6 +1798,200 @@ module li_time_integration_fe_rk
       li_ocean_melt_removal_requested = .false.
 
    end subroutine apply_ocean_melt_removal
+
+
+!-----------------------------------------------------------------------
+!  routine repay_ocean_melt_debt
+!
+!> \brief   Repays the ice the ocean melted that MALI could not remove
+!> \details
+!>  Adds this interval's shortfall to each cell's oceanMeltDebt (a mass per
+!>  unit cell area) and repays the debt from floating ice: first from the
+!>  cell's own, then from its nearest neighbors', shared in proportion to
+!>  the floating ice each holds after its own repayment.  No neighbor gives
+!>  more than its floating ice divided by its number of neighbors, so the
+!>  pulls on a cell never exceed its ice.  Whatever remains is carried to
+!>  the next coupling interval.  Every cell computes the pulls on it from
+!>  its neighbors' debts and ice, so the result does not depend on the
+!>  decomposition.  The repaid ice is removed from the base of each column,
+!>  recorded in oceanMeltDebtRepaidThickness and added to the applied basal
+!>  mass balance with the rest of the interval's removal.
+!-----------------------------------------------------------------------
+   subroutine repay_ocean_melt_debt(domain, err)
+
+      type (domain_type), intent(inout) :: domain
+      integer, intent(out) :: err
+
+      type (block_type), pointer :: block
+      type (mpas_pool_type), pointer :: meshPool, geometryPool, thermalPool, scratchPool
+      real (kind=RKIND), dimension(:), pointer :: oceanMeltDebt, oceanMeltShortfallThickness, &
+                                                  oceanMeltDebtRepaidThickness, &
+                                                  oceanMeltRemovalPending, thickness, areaCell
+      integer, dimension(:), pointer :: cellMask, nEdgesOnCell
+      integer, dimension(:,:), pointer :: cellsOnCell
+      real (kind=RKIND), pointer :: config_ice_density
+      integer, pointer :: nCells, nCellsSolve
+      real (kind=RKIND), dimension(:), allocatable :: ownPay, remaining, iceAfter, pull, paidByNeighbors, &
+                                                      repayThickness
+      real (kind=RKIND), dimension(7) :: localSums, globalSums
+      real (kind=RKIND), dimension(2) :: localMax, globalMax
+      real (kind=RKIND) :: share, available, deficit
+      character (len=StrKIND) :: message
+      integer :: i, j, iNeighbor, jNeighbor, err_tmp
+
+      err = 0
+      localSums(:) = 0.0_RKIND
+      localMax(:) = 0.0_RKIND
+      call mpas_pool_get_config(liConfigs, 'config_ice_density', config_ice_density)
+
+      ! this interval's shortfall becomes debt on owned cells
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+         call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+         call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltDebt', oceanMeltDebt)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltShortfallThickness', oceanMeltShortfallThickness)
+         do i = 1, nCellsSolve
+            localSums(1) = localSums(1) + areaCell(i) * oceanMeltDebt(i)
+            localSums(2) = localSums(2) + areaCell(i) * config_ice_density * oceanMeltShortfallThickness(i)
+            oceanMeltDebt(i) = oceanMeltDebt(i) + config_ice_density * oceanMeltShortfallThickness(i)
+         end do
+         block => block % next
+      end do
+
+      ! the removal changed the thickness on owned cells
+      call mpas_dmpar_field_halo_exch(domain, 'thickness')
+      call mpas_dmpar_field_halo_exch(domain, 'oceanMeltDebt')
+
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+         call mpas_pool_get_subpool(block % structs, 'thermal', thermalPool)
+         call mpas_pool_get_subpool(block % structs, 'scratch', scratchPool)
+         call mpas_pool_get_dimension(meshPool, 'nCells', nCells)
+         call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+         call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
+         call mpas_pool_get_array(meshPool, 'cellsOnCell', cellsOnCell)
+         call mpas_pool_get_array(meshPool, 'nEdgesOnCell', nEdgesOnCell)
+         call mpas_pool_get_array(geometryPool, 'thickness', thickness)
+         call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltDebt', oceanMeltDebt)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltDebtRepaidThickness', oceanMeltDebtRepaidThickness)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltRemovalPending', oceanMeltRemovalPending)
+
+         allocate(ownPay(nCells+1), remaining(nCells+1), iceAfter(nCells+1), pull(nCells+1), &
+                  paidByNeighbors(nCells+1), repayThickness(nCells+1))
+         ownPay(:) = 0.0_RKIND
+         remaining(:) = 0.0_RKIND
+         iceAfter(:) = 0.0_RKIND
+         pull(:) = 0.0_RKIND
+         paidByNeighbors(:) = 0.0_RKIND
+         repayThickness(:) = 0.0_RKIND
+
+         ! the cell's own floating ice repays first; what remains is owed
+         ! (per unit area) and the floating ice left (mass) can repay neighbors
+         do i = 1, nCells
+            if (li_mask_is_floating_ice(cellMask(i))) then
+               available = config_ice_density * max(thickness(i), 0.0_RKIND)
+            else
+               available = 0.0_RKIND
+            endif
+            ownPay(i) = min(max(oceanMeltDebt(i), 0.0_RKIND), available)
+            remaining(i) = max(oceanMeltDebt(i), 0.0_RKIND) - ownPay(i)
+            iceAfter(i) = (available - ownPay(i)) * areaCell(i)
+         end do
+
+         ! each owned cell gives to and takes from its neighbors; the share
+         ! cell i asks of neighbor j is computed the same way on both sides
+         do i = 1, nCellsSolve
+            do iNeighbor = 1, nEdgesOnCell(i)
+               j = cellsOnCell(iNeighbor, i)
+               if (j < 1 .or. j > nCells) cycle
+               ! what neighbor j asks of cell i
+               if (remaining(j) > 0.0_RKIND) then
+                  share = neighbor_share(j, i)
+                  pull(i) = pull(i) + share
+               endif
+               ! what cell i asks of neighbor j
+               if (remaining(i) > 0.0_RKIND) then
+                  share = neighbor_share(i, j)
+                  paidByNeighbors(i) = paidByNeighbors(i) + share
+               endif
+            end do
+         end do
+
+         do i = 1, nCellsSolve
+            repayThickness(i) = (ownPay(i) * areaCell(i) + pull(i)) / (config_ice_density * areaCell(i))
+            if (remaining(i) > 0.0_RKIND) then
+               localSums(7) = localSums(7) + 1.0_RKIND
+            endif
+            oceanMeltDebt(i) = remaining(i) - paidByNeighbors(i) / areaCell(i)
+            localSums(3) = localSums(3) + ownPay(i) * areaCell(i)
+            localSums(4) = localSums(4) + pull(i)
+            localMax(1) = max(localMax(1), pull(i))
+            localMax(2) = max(localMax(2), pull(i) / (config_ice_density * areaCell(i)))
+         end do
+
+         call li_advection_remove_basal_ice(meshPool, geometryPool, thermalPool, scratchPool, &
+                                            repayThickness, oceanMeltDebtRepaidThickness, err_tmp)
+         err = ior(err, err_tmp)
+
+         do i = 1, nCellsSolve
+            ! any repayment the column could not give stays owed by the cell
+            deficit = repayThickness(i) - oceanMeltDebtRepaidThickness(i)
+            if (deficit > 0.0_RKIND) then
+               oceanMeltDebt(i) = oceanMeltDebt(i) + config_ice_density * deficit
+               localSums(6) = localSums(6) + config_ice_density * deficit * areaCell(i)
+            endif
+            oceanMeltRemovalPending(i) = oceanMeltRemovalPending(i) &
+                                         + config_ice_density * oceanMeltDebtRepaidThickness(i)
+            localSums(5) = localSums(5) + areaCell(i) * oceanMeltDebt(i)
+         end do
+
+         deallocate(ownPay, remaining, iceAfter, pull, paidByNeighbors, repayThickness)
+
+         block => block % next
+      end do
+
+      call mpas_dmpar_sum_real_array(domain % dminfo, 7, localSums, globalSums)
+      call mpas_dmpar_max_real_array(domain % dminfo, 2, localMax, globalMax)
+      write(message, '(a,es24.16,a,es24.16,a,es24.16,a,es24.16,a,es24.16)') &
+         'Ocean melt debt (kg): before ', globalSums(1), ', new ', globalSums(2), &
+         ', repaid by own cell ', globalSums(3), ', repaid by neighbors ', globalSums(4), &
+         ', carried ', globalSums(5)
+      call mpas_log_write(trim(message))
+      write(message, '(a,i0,a,es24.16,a,es24.16,a,es24.16)') &
+         'Ocean melt debt: cells needing neighbors ', nint(globalSums(7)), &
+         ', largest pull on a cell (kg) ', globalMax(1), ', as thickness (m) ', globalMax(2), &
+         ', columns short (kg) ', globalSums(6)
+      call mpas_log_write(trim(message))
+
+   contains
+
+      ! the ice mass cell iOwe asks of its neighbor jGive: its remaining debt
+      ! shared over its neighbors in proportion to their floating ice after
+      ! their own repayment, at most jGive's ice over its number of neighbors
+      real (kind=RKIND) function neighbor_share(iOwe, jGive)
+         integer, intent(in) :: iOwe, jGive
+         real (kind=RKIND) :: total
+         integer :: n, k
+         neighbor_share = 0.0_RKIND
+         if (iceAfter(jGive) <= 0.0_RKIND) return
+         total = 0.0_RKIND
+         do n = 1, nEdgesOnCell(iOwe)
+            k = cellsOnCell(n, iOwe)
+            if (k < 1 .or. k > nCells) cycle
+            total = total + iceAfter(k)
+         end do
+         if (total <= 0.0_RKIND) return
+         neighbor_share = min(remaining(iOwe) * areaCell(iOwe) * iceAfter(jGive) / total, &
+                              iceAfter(jGive) / real(nEdgesOnCell(jGive), RKIND))
+      end function neighbor_share
+
+   end subroutine repay_ocean_melt_debt
 
 
 end module li_time_integration_fe_rk
