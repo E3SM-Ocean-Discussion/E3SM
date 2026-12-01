@@ -21,6 +21,7 @@ module ocn_comp_mct
    use shr_sys_mod
    use shr_taskmap_mod,   only : shr_taskmap_write
    use shr_pio_mod
+   use shr_const_mod,     only : SHR_CONST_REARTH
    use perf_mod
 
    use mpaso_cpl_indices
@@ -644,6 +645,20 @@ contains
     ! (Note that if this is an initial run, a section below will advance the ocean clock
     ! by one coupling interval, at which point we expect the clocks to be OUT of sync.)
     call check_clocks_sync(domain % clock, Eclock, ierr)
+
+    ! The coupler's areas are the mesh's areas divided by the square of its
+    ! sphere_radius.  Other components convert theirs with E3SM's radius, so
+    ! a planar mesh with another radius would exchange fluxes that don't
+    ! conserve.
+    if (.not. domain % on_a_sphere) then
+       if (abs(domain % sphere_radius - SHR_CONST_REARTH) > &
+           1.0e-10_RKIND * SHR_CONST_REARTH) then
+          call mpas_log_write('ocn_comp_mct ERROR: the planar mesh''s ' // &
+             'sphere_radius, $r m, is not E3SM''s radius, $r m.', &
+             MPAS_LOG_CRIT, realArgs=(/ domain % sphere_radius, &
+             real(SHR_CONST_REARTH, RKIND) /))
+       end if
+    end if
 
 !-----------------------------------------------------------------------
 !
