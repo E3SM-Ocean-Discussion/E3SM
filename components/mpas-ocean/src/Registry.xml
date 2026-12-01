@@ -925,7 +925,7 @@
 					possible_values="'off', '3d'"
 		/>
 		<nml_option name="config_glc_ice_shelf_coupling" type="logical" default_value=".false."
-					description="If .true., MPAS-Ocean exchanges ice-shelf melt fluxes and land-ice geometry with GLC (MALI) through the E3SM coupler.  MPAS-Ocean receives land-ice pressure, land-ice fractions and the conductive heat flux into the ocean, and sends the net ice-shelf melt flux and the ice-ocean interface temperature.  Requires config_land_ice_flux_mode = 'active' and config_use_land_ice_pressure = .true."
+					description="If .true., MPAS-Ocean exchanges ice-shelf melt fluxes and land-ice geometry with GLC (MALI) through the E3SM coupler.  MPAS-Ocean receives land-ice pressure, land-ice fractions and the conductive heat flux into the ocean, and sends the net ice-shelf melt flux and the ice-ocean interface temperature.  Requires config_land_ice_flux_mode = 'active', config_use_land_ice_pressure = .true., config_land_ice_flux_formulation = 'Jenkins' or 'HollandJenkins' and config_land_ice_flux_useHollandJenkinsAdvDiff = .false., the formulations that apply GLC's conductive heat flux."
 					possible_values=".true. or .false."
 		/>
 		<nml_option name="config_glc_ice_shelf_coupling_import_geometry" type="logical" default_value=".false."
@@ -4462,6 +4462,10 @@
 			description="Flux of heat into the ocean at land ice-ocean interface. Positive into ocean."
 			packages="landIceFluxesPKG;dataLandIceFluxesPKG"
 		/>
+		<var name="landIceInterfaceEnthalpyFlux"  type="real" dimensions="nCells Time" units="W m^-2"
+			description="Enthalpy flux into the ocean of the water melted (as ice) or frozen (as seawater) at the land ice-ocean interface, at the interface temperature relative to 0 C.  It is the part of landIceHeatFlux carried by landIceFreshwaterFlux.  Positive into ocean.  Computed only by the 'Jenkins' and 'HollandJenkins' formulations without Holland and Jenkins advection-diffusion; zero otherwise."
+			packages="landIceFluxesPKG"
+		/>
 		<!-- Output fields from standalone land-ice flux computaiton -->
 		<var name="heatFluxToLandIce"  type="real" dimensions="nCells Time" units="W m^-2"
 			description="Flux of heat out of ice at land ice-ocean interface. Positive into ocean."
@@ -4470,6 +4474,10 @@
 		<!-- Fields for ice-shelf coupling with glc -->
 		<var name="avgLandIceInterfaceTemperature" type="real" dimensions="nCells Time" units="C"
 			description="Time-averaged temperature at the land ice-ocean interface, sent to glc."
+			packages="landIceGlcCouplingPKG"
+		/>
+		<var name="avgLandIceInterfaceEnthalpyFlux" type="real" dimensions="nCells Time" units="W m^-2"
+			description="Time-averaged landIceInterfaceEnthalpyFlux, sent to glc for the coupler's heat budget.  Positive into ocean."
 			packages="landIceGlcCouplingPKG"
 		/>
 		<var name="landIceGlcFloatingFraction" type="real" dimensions="nCells Time" units="1"

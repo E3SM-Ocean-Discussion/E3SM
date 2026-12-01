@@ -244,6 +244,9 @@ contains
     logical, pointer :: config_glc_ice_shelf_coupling
     logical, pointer :: config_use_land_ice_pressure
     character (len=StrKIND), pointer :: config_land_ice_flux_mode
+    character (len=StrKIND), pointer :: config_land_ice_flux_formulation
+    logical, pointer :: config_land_ice_flux_useHollandJenkinsAdvDiff
+    logical :: usesGlcConductiveHeatFlux
 
     ! ssh coupling interval initialization
     integer, pointer :: index_avgZonalSSHGradient, index_avgMeridionalSSHGradient
@@ -967,7 +970,26 @@ contains
                               "config_land_ice_flux_mode = 'active' and config_use_land_ice_pressure = .true.", &
                               MPAS_LOG_CRIT)
        end if
-       call ocn_init_land_ice_pressure_ramp(EClock)
+       ! Only the Jenkins and Holland-Jenkins melt formulations without Holland and
+       ! Jenkins' advection-diffusion apply glc's conductive heat flux.  Any other
+       ! choice would leave it out of the ocean's heat and melt balance.
+       call mpas_pool_get_config(domain % configs, 'config_land_ice_flux_formulation', &
+                                 config_land_ice_flux_formulation)
+       call mpas_pool_get_config(domain % configs, 'config_land_ice_flux_useHollandJenkinsAdvDiff', &
+                                 config_land_ice_flux_useHollandJenkinsAdvDiff)
+       select case (trim(config_land_ice_flux_formulation))
+       case ('jenkins', 'Jenkins', 'JENKINS', 'hollandjenkins', 'HollandJenkins', 'HOLLANDJENKINS')
+          usesGlcConductiveHeatFlux = .not. config_land_ice_flux_useHollandJenkinsAdvDiff
+       case default
+          usesGlcConductiveHeatFlux = .false.
+       end select
+       if (.not. usesGlcConductiveHeatFlux) then
+          call mpas_log_write("config_glc_ice_shelf_coupling = .true. requires " // &
+                              "config_land_ice_flux_formulation = 'Jenkins' or 'HollandJenkins' and " // &
+                              "config_land_ice_flux_useHollandJenkinsAdvDiff = .false.", &
+                              MPAS_LOG_CRIT)
+       end if
+       call ocn_init_land_ice_pressure_ramp(EClock, cpl_seq_option)
     end if
     call seq_infodata_PutData(infodata, ocn_prognostic=.true., ocnrof_prognostic=.true., &
                               ocn_c2_glcshelf=ocn_c2_glcshelf)
@@ -3358,21 +3380,39 @@ contains
 ! !IROUTINE: ocn_init_land_ice_pressure_ramp
 ! !INTERFACE:
 
- subroutine ocn_init_land_ice_pressure_ramp(EClock)!{{{
+ subroutine ocn_init_land_ice_pressure_ramp(EClock, cpl_seq_option)!{{{
 
 ! !DESCRIPTION:
 !  If config_glc_ice_shelf_coupling_ramp_land_ice_pressure is .true. and the
 !  land-ice geometry is imported from glc, get glc's coupling interval, which
-!  E3SM sets from GLC_NCPL, and set the start of the first glc coupling
-!  interval to the driver's current time, as the driver sets glc's run alarm
-!  from the time it starts or restarts.  (In an initial run, the ocean's own
-!  clock is already one coupling interval ahead.)  The driver adds
-!  glc_cpl_offset to that time, but no E3SM configuration sets it from its
-!  default of 0, so the offset is taken to be 0.
+!  E3SM sets from GLC_NCPL, and set the ocean time at which the first glc
+!  coupling interval's geometry reaches the ocean, so each ramp starts with
+!  the import that brings a new geometry.
+!
+!  The driver sets glc's run alarm from the time it starts or restarts, so
+!  glc runs at that time plus multiples of the glc coupling interval.  (The
+!  driver adds glc_cpl_offset, but no E3SM configuration sets it from its
+!  default of 0, so the offset is taken to be 0.)  The ocean imports at an
+!  ocean time one ocean coupling interval behind the driver.  (In an initial
+!  run, the ocean advances its clock one coupling interval at initialization
+!  and the driver skips its first run, which keeps the same lag.)  When glc runs
+!  at driver time T, its geometry reaches the ocean:
+!   - with RASM_OPTION1 or RASM_OPTION2, at driver time T + ocn_cpl_dt
+!     (ocean time T), because the coupler merges the ocean's input after glc
+!     has run and before sending it;
+!   - with CESM1_MOD or CESM1_MOD_TIGHT, at driver time T + 2*ocn_cpl_dt
+!     (ocean time T + ocn_cpl_dt), because the coupler sends the ocean's
+!     input before merging the next one, which it does before glc runs.
+!  With CESM1_MOD*, if the ocean couples less often than the atmosphere,
+!  the first import after glc runs averages some inputs merged before glc
+!  ran, so the ramp starts within one atmosphere coupling interval of the
+!  new geometry rather than exactly with it.  Other sequencing options have
+!  not been checked and are rejected.
 !
 ! !INPUT PARAMETERS:
 
    type(ESMF_Clock), intent(in) :: EClock
+   character(len=*), intent(in) :: cpl_seq_option
 
 !EOP
 !BOC
@@ -3386,6 +3426,9 @@ contains
                        config_glc_ice_shelf_coupling_import_geometry
 
    integer, pointer :: config_glc_ice_shelf_coupling_interval
+
+   type (MPAS_TimeInterval_type) :: arrivalLag
+   integer :: ierr
 
    call mpas_pool_get_config(domain % configs, 'config_glc_ice_shelf_coupling_ramp_land_ice_pressure', &
                              config_glc_ice_shelf_coupling_ramp_land_ice_pressure)
@@ -3404,6 +3447,20 @@ contains
    end if
 
    call seq_timemgr_EClockGetData(EClock, ECurrTime=glcCouplingRefTime % t)
+
+   select case (trim(cpl_seq_option))
+   case ('RASM_OPTION1', 'RASM_OPTION2')
+      ! the geometry arrives at an ocean time on the glc coupling intervals
+   case ('CESM1_MOD', 'CESM1_MOD_TIGHT')
+      ! the geometry arrives one ocean coupling interval later
+      call mpas_set_timeInterval(arrivalLag, S=ocn_cpl_dt, ierr=ierr)
+      glcCouplingRefTime = glcCouplingRefTime + arrivalLag
+   case default
+      call mpas_log_write('config_glc_ice_shelf_coupling_ramp_land_ice_pressure = .true. supports ' // &
+                          'cpl_seq_option RASM_OPTION1, RASM_OPTION2, CESM1_MOD and CESM1_MOD_TIGHT, ' // &
+                          'not ' // trim(cpl_seq_option) // '; check when that option brings ' // &
+                          'new glc geometry to the ocean before adding it', MPAS_LOG_CRIT)
+   end select
 
    call mpas_log_write('Ramping land-ice pressure from glc over glc coupling intervals of $i s', &
                        intArgs=(/glc_cpl_dt/))
@@ -3862,6 +3919,8 @@ contains
 !  floating ice, so that glc conserves it after applying it only to its
 !  floating ice.  The flux in cells where that fraction is too small is
 !  not sent and is saved in landIceFreshwaterFluxNotSentToGlc instead.
+!  The enthalpy of the interface part (excluding frazil), used only by the
+!  coupler's budgets, is normalized and masked the same way.
 !
 !  The ice-ocean interface temperature (in Kelvin) is weighted by the
 !  floating fraction where it is computed, and the weight is sent as well,
@@ -3900,6 +3959,7 @@ contains
                                                landIceGlcFloatingFraction, &
                                                avgLandIceFreshwaterFlux, &
                                                avgLandIceInterfaceTemperature, &
+                                               avgLandIceInterfaceEnthalpyFlux, &
                                                landIceFreshwaterFluxNotSentToGlc, &
                                                accumulatedFrazilIceMass
 
@@ -3939,6 +3999,7 @@ contains
       call mpas_pool_get_array(forcingPool, 'landIceGlcFloatingFraction', landIceGlcFloatingFraction)
       call mpas_pool_get_array(forcingPool, 'avgLandIceFreshwaterFlux', avgLandIceFreshwaterFlux)
       call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceTemperature', avgLandIceInterfaceTemperature)
+      call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceEnthalpyFlux', avgLandIceInterfaceEnthalpyFlux)
       call mpas_pool_get_array(forcingPool, 'landIceFreshwaterFluxNotSentToGlc', &
                                landIceFreshwaterFluxNotSentToGlc)
       if ( frazilIceActive ) then
@@ -3981,14 +4042,14 @@ contains
 
          if (landIceGlcFloatingFraction(i) > config_glc_ice_shelf_coupling_min_floating_fraction) then
             o2x_o(index_o2x_Foxo_ismf, n) = netFlux / landIceGlcFloatingFraction(i)
-            if (index_o2x_Foxo_ismf_frazil > 0) then
-               o2x_o(index_o2x_Foxo_ismf_frazil, n) = frazilFlux / landIceGlcFloatingFraction(i)
+            if (index_o2x_Foxo_ismf_h > 0) then
+               o2x_o(index_o2x_Foxo_ismf_h, n) = avgLandIceInterfaceEnthalpyFlux(i) / landIceGlcFloatingFraction(i)
             end if
             landIceFreshwaterFluxNotSentToGlc(i) = 0.0_RKIND
          else
             o2x_o(index_o2x_Foxo_ismf, n) = 0.0_RKIND
-            if (index_o2x_Foxo_ismf_frazil > 0) then
-               o2x_o(index_o2x_Foxo_ismf_frazil, n) = 0.0_RKIND
+            if (index_o2x_Foxo_ismf_h > 0) then
+               o2x_o(index_o2x_Foxo_ismf_h, n) = 0.0_RKIND
             end if
             landIceFreshwaterFluxNotSentToGlc(i) = netFlux
          end if
