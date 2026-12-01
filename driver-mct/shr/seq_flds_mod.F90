@@ -3442,6 +3442,17 @@ contains
     attname  = 'Fogg_ismf_avail'
     call metadata_set(attname, longname, stdname, units)
 
+    ! the floating ice glc removed for the ocean's melt over the last glc
+    ! coupling interval, per second of that interval.  Only for the coupler's
+    ! budget, so not sent to the ocean.
+    name = 'Fogg_ismf_removed'
+    call seq_flds_add(g2x_fluxes,trim(name))
+    longname = 'Mass of floating ice removed for the ocean melt'
+    stdname  = 'iceshelf_ice_mass_removed_for_melt'
+    units    = 'kg m-2 s-1'
+    attname  = 'Fogg_ismf_removed'
+    call metadata_set(attname, longname, stdname, units)
+
     ! +1 or -1, changing sign with each glc export, so the ocean knows which
     ! export Fogg_ismf_avail came from.  Mapped with the glc2ocn flux map, so
     ! the ocean receives it times the fraction of the ocean cell glc covers.

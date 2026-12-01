@@ -38,6 +38,7 @@ module glc_cpl_indices
   integer, public :: index_g2x_Sg_below_sea_level_mask = 0 !mask of where the bed is below sea level
   integer, public :: index_g2x_Fogg_hcond = 0 !conductive heat flux into the ocean under floating ice
   integer, public :: index_g2x_Fogg_ismf_avail = 0 !mass of floating ice available for the ocean to melt
+  integer, public :: index_g2x_Fogg_ismf_removed = 0 !mass of floating ice removed for the ocean's melt, per second
   integer, public :: index_g2x_Sg_ismf_parity = 0 !sign alternating with each export of Fogg_ismf_avail
   integer, public :: index_g2x_Sg_icemask_coupled_fluxes = 0 !ice mask for coupled fluxes
 
@@ -138,6 +139,7 @@ contains
     index_g2x_Sg_below_sea_level_mask =   mct_avect_indexra(g2x,'Sg_below_sea_level_mask',perrwith='quiet')
     index_g2x_Fogg_hcond =                mct_avect_indexra(g2x,'Fogg_hcond',perrwith='quiet')
     index_g2x_Fogg_ismf_avail =           mct_avect_indexra(g2x,'Fogg_ismf_avail',perrwith='quiet')
+    index_g2x_Fogg_ismf_removed =         mct_avect_indexra(g2x,'Fogg_ismf_removed',perrwith='quiet')
     index_g2x_Sg_ismf_parity =            mct_avect_indexra(g2x,'Sg_ismf_parity',perrwith='quiet')
     ! the mass of floating ice (kg/m^2) available for the ocean to melt, and
     ! the sign of the export it comes from

@@ -4885,7 +4885,8 @@ contains
           call seq_diag_ice_mct(ice(ens1), fractions_ix(ens1), infodata, do_i2x=.true.)
        endif
        if (glc_present) then
-          call seq_diag_glc_mct(glc(ens1), fractions_gx(ens1), infodata, do_g2x=.true.)
+          call seq_diag_glc_mct(glc(ens1), fractions_gx(ens1), infodata, do_g2x=.true., &
+               glc_step=glcrun_alarm)
        endif
        if (do_bgc_budgets) then
           if (atm_present) then

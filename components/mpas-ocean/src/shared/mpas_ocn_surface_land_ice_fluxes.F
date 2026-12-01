@@ -907,9 +907,9 @@ contains
 !> \details
 !>  If config_glc_ice_shelf_coupling_cap_melt is .true., limit each cell's
 !>  melt over this time step so its melt since glc's latest export of
-!>  available ice does not exceed that ice.  The melt and both heat fluxes
-!>  are scaled by the same factor, so the heat not used for melt stays in
-!>  the ocean.  Then add this step's melt, as a fraction of the available
+!>  available ice does not exceed that ice.  The melt, both heat fluxes and
+!>  the enthalpy of the melt are scaled by the same factor, so the heat not
+!>  used for melt stays in the ocean.  Then add this step's melt, as a fraction of the available
 !>  ice, to the sum for the export's parity, and add refreezing to its own
 !>  sum; both are sent to glc at the end of the coupling interval.
 !
@@ -935,6 +935,7 @@ contains
                                                   landIceFreshwaterFluxTotal, &
                                                   landIceHeatFlux, &
                                                   heatFluxToLandIce, &
+                                                  landIceInterfaceEnthalpyFlux, &
                                                   landIceGlcMeltAvailable, &
                                                   landIceGlcMeltParity, &
                                                   landIceGlcMeltUsed, &
@@ -956,6 +957,7 @@ contains
       call mpas_pool_get_array(forcingPool, 'landIceFreshwaterFluxTotal', landIceFreshwaterFluxTotal)
       call mpas_pool_get_array(forcingPool, 'landIceHeatFlux', landIceHeatFlux)
       call mpas_pool_get_array(forcingPool, 'heatFluxToLandIce', heatFluxToLandIce)
+      call mpas_pool_get_array(forcingPool, 'landIceInterfaceEnthalpyFlux', landIceInterfaceEnthalpyFlux)
       call mpas_pool_get_array(forcingPool, 'landIceGlcMeltAvailable', landIceGlcMeltAvailable)
       call mpas_pool_get_array(forcingPool, 'landIceGlcMeltParity', landIceGlcMeltParity)
       call mpas_pool_get_array(forcingPool, 'landIceGlcMeltUsed', landIceGlcMeltUsed)
@@ -973,6 +975,7 @@ contains
                landIceFreshwaterFluxTotal(iCell) = landIceFreshwaterFluxTotal(iCell) - (melt - allowedMelt)
                landIceHeatFlux(iCell) = scaling * landIceHeatFlux(iCell)
                heatFluxToLandIce(iCell) = scaling * heatFluxToLandIce(iCell)
+               landIceInterfaceEnthalpyFlux(iCell) = scaling * landIceInterfaceEnthalpyFlux(iCell)
                melt = allowedMelt
             end if
             landIceGlcMeltUsed(iCell) = landIceGlcMeltUsed(iCell) + dt * melt

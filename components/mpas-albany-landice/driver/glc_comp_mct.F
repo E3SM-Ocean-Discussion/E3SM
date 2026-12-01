@@ -1724,7 +1724,9 @@ contains
                                                oceanMeltFractionRemovedPositive, &
                                                oceanMeltFractionRemovedNegative, &
                                                oceanMeltThicknessSent, &
-                                               oceanMeltFractionRemoved
+                                               oceanMeltFractionRemoved, &
+                                               oceanMeltDebt
+   real (kind=RKIND), pointer :: config_ice_density
    real (kind=RKIND) :: localMaxRowSum, globalMaxRowSum
    integer :: i
 
@@ -1735,6 +1737,7 @@ contains
    if (.not. config_ocean_melt_fraction_coupling) return
    call mpas_pool_get_config(domain % configs, 'config_ocean_melt_reference_thickness', &
                              config_ocean_melt_reference_thickness)
+   call mpas_pool_get_config(domain % configs, 'config_ice_density', config_ice_density)
 
    if (initial) then
       ! the map row sums, from the initial condition or a restart, are required
@@ -1767,6 +1770,7 @@ contains
       call mpas_pool_get_array(geometryPool, 'oceanMeltThicknessSentNegative', oceanMeltThicknessSentNegative)
       call mpas_pool_get_array(geometryPool, 'oceanMeltFractionRemovedPositive', oceanMeltFractionRemovedPositive)
       call mpas_pool_get_array(geometryPool, 'oceanMeltFractionRemovedNegative', oceanMeltFractionRemovedNegative)
+      call mpas_pool_get_array(geometryPool, 'oceanMeltDebt', oceanMeltDebt)
 
       if (initial) then
          if (oceanMeltExportParity /= 0) then
@@ -1794,7 +1798,9 @@ contains
 
       do i = 1, nCells
          if (li_mask_is_floating_ice(cellMask(i))) then
-            oceanMeltThicknessSent(i) = min(thickness(i), config_ocean_melt_reference_thickness)
+            ! ice still owed for earlier melt is not offered again
+            oceanMeltThicknessSent(i) = min(max(thickness(i) - oceanMeltDebt(i) / config_ice_density, 0.0_RKIND), &
+                                            config_ocean_melt_reference_thickness)
          else
             oceanMeltThicknessSent(i) = 0.0_RKIND
          endif
@@ -2157,6 +2163,7 @@ contains
    real (kind=RKIND), dimension(:), pointer :: bedTopography
    real (kind=RKIND), dimension(:), pointer :: basalConductiveFlux
    real (kind=RKIND), dimension(:), pointer :: oceanMeltThicknessSent
+   real (kind=RKIND), dimension(:), pointer :: oceanMeltRemovedThickness, oceanMeltDebtRepaidThickness
    integer, dimension(:), pointer :: cellMask
    integer, pointer :: oceanMeltExportParity
    logical, pointer :: config_ocean_melt_fraction_coupling
@@ -2197,6 +2204,8 @@ contains
          call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
          call mpas_pool_get_array(thermalPool, 'basalConductiveFlux', basalConductiveFlux)
          call mpas_pool_get_array(geometryPool, 'oceanMeltExportParity', oceanMeltExportParity)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltRemovedThickness', oceanMeltRemovedThickness)
+         call mpas_pool_get_array(geometryPool, 'oceanMeltDebtRepaidThickness', oceanMeltDebtRepaidThickness)
          if (oceanMeltExportParity < 0) then
             call mpas_pool_get_array(geometryPool, 'oceanMeltThicknessSentNegative', oceanMeltThicknessSent)
          else
@@ -2279,6 +2288,19 @@ contains
                else
                   g2x_g(index_g2x_Fogg_ismf_avail, n) = 0.0_RKIND
                   g2x_g(index_g2x_Sg_ismf_parity, n) = 0.0_RKIND
+               endif
+            endif
+
+            ! the mass of floating ice removed in this run for the ocean's melt
+            ! over the last interval, per unit area and per second of the coupling
+            ! interval, so the coupler's budget sees what glc actually took up
+            if (index_g2x_Fogg_ismf_removed > 0) then
+               if (config_ocean_melt_fraction_coupling) then
+                  g2x_g(index_g2x_Fogg_ismf_removed, n) = config_ice_density &
+                     * (oceanMeltRemovedThickness(i) + oceanMeltDebtRepaidThickness(i)) &
+                     / real(glc_cpl_dt, RKIND)
+               else
+                  g2x_g(index_g2x_Fogg_ismf_removed, n) = 0.0_RKIND
                endif
             endif
 
