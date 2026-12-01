@@ -1415,16 +1415,21 @@ contains
        ! frazil.  glc reports the mass it removed for that melt, as a rate
        ! over its coupling interval, in the step it ran; count it once for
        ! each ocean sample in glc's import, as for Foxo_ismf.  Any melt glc
-       ! could not remove is left as a residual in the budget.
+       ! could not remove is left as a residual in the budget.  The removed
+       ! ice carries latent heat; its enthalpy at the interface temperature
+       ! is already in Foxo_ismf_h, which covers all of the ocean's interface
+       ! melt and freezing.
        if (index_g2x_Fogg_ismf_removed /= 0 .and. present(glc_step)) then
           if (glc_step) then
              ic = c_glc_gs
              x2gacc_gx_cnt_avg = prep_glc_get_x2gacc_gx_cnt_avg()
+             wpolar_g = 0.0_r8
              do n=1,lSize
                 ca_g = dom_g%data%rAttr(kArea,n)
-                nf = f_wpolar; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
-                     - ca_g*g2x_g%rAttr(index_g2x_Fogg_ismf_removed,n)*x2gacc_gx_cnt_avg
+                wpolar_g = wpolar_g - ca_g*g2x_g%rAttr(index_g2x_Fogg_ismf_removed,n)*x2gacc_gx_cnt_avg
              end do
+             budg_dataL(f_wpolar,ic,ip) = budg_dataL(f_wpolar,ic,ip) + wpolar_g
+             budg_dataL(f_hpolar,ic,ip) = budg_dataL(f_hpolar,ic,ip) - wpolar_g*shr_const_latice
           end if
        end if
 
