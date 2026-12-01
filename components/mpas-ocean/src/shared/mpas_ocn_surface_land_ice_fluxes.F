@@ -506,6 +506,7 @@ contains
                                                   landIceSurfaceTemperature, &
                                                   landIceFreshwaterFlux, &
                                                   landIceConductiveHeatFlux, &
+                                                  landIceInterfaceEnthalpyFlux, &
                                                   landIceHeatFlux, heatFluxToLandIce
 
       real (kind=RKIND), dimension(:), pointer :: frazilIceFreshwaterFlux, landIceFreshwaterFluxTotal
@@ -554,6 +555,12 @@ contains
          call mpas_pool_get_array(forcingPool, 'landIcePressure', landIcePressure)
          call mpas_pool_get_array(forcingPool, 'landIceFloatingFraction', landIceFloatingFraction)
          call mpas_pool_get_array(forcingPool, 'landIceHeatFlux', landIceHeatFlux)
+         call mpas_pool_get_array(forcingPool, 'landIceInterfaceEnthalpyFlux', landIceInterfaceEnthalpyFlux)
+
+         ! only the formulation with conduction from the ice computes this flux
+         do iCell = 1, nCells
+            landIceInterfaceEnthalpyFlux(iCell) = 0.0_RKIND
+         end do
 
          call mpas_pool_get_array(forcingPool, 'landIceInterfaceTracers', landIceInterfaceTracers)
          call mpas_pool_get_dimension(forcingPool, &
@@ -699,6 +706,7 @@ contains
                   landIceFreshwaterFlux, &
                   landIceHeatFlux, &
                   heatFluxToLandIce, &
+                  landIceInterfaceEnthalpyFlux, &
                   nCells, &
                   err)
                if(err .ne. 0) then
@@ -734,6 +742,7 @@ contains
                landIceFreshwaterFlux(iCell) = landIceFloatingFraction(iCell)*landIceFreshwaterFlux(iCell)
                landIceHeatFlux(iCell) = landIceFloatingFraction(iCell)*landIceHeatFlux(iCell)
                heatFluxToLandIce(iCell) = landIceFloatingFraction(iCell)*heatFluxToLandIce(iCell)
+               landIceInterfaceEnthalpyFlux(iCell) = landIceFloatingFraction(iCell)*landIceInterfaceEnthalpyFlux(iCell)
             end do
 
          end if ! jenkinsOn or hollandJenkinsOn
@@ -1269,6 +1278,7 @@ contains
     outFreshwaterFlux, &
     outOceanHeatFlux, &
     outIceHeatFlux, &
+    outAdvectiveHeatFlux, &
     nCells, &
     err) !{{{
 
@@ -1302,7 +1312,9 @@ contains
       outInterfaceSalinity, &    !< Output: ocean salinity at the interface
       outFreshwaterFlux, &   !< Output: ocean thickness flux (melt rate)
       outOceanHeatFlux, & !< Output: the temperature flux into the ocean
-      outIceHeatFlux      !< Output: the temperature flux into the ice
+      outIceHeatFlux, &   !< Output: the temperature flux into the ice
+      outAdvectiveHeatFlux !< Output: the enthalpy flux into the ocean of the water melted or
+                           !< frozen at the interface, at the interface temperature
 
     integer, intent(out) :: err !< Output: Error flag
 
@@ -1311,8 +1323,6 @@ contains
     ! local variables
     !
     !-----------------------------------------------------------------
-
-    real (kind=RKIND), dimension(:), allocatable :: outAdvectiveHeatFlux
 
     real (kind=RKIND) :: T0, transferVelocityRatio, Tlatent, a, b, c, &
                          dTf_dS, rootSalinity
@@ -1323,12 +1333,13 @@ contains
     err = 0
     Tlatent = latent_heat_fusion_mks/cp_sw
 
-    allocate(outAdvectiveHeatFlux(nCells))
-
     !$omp parallel
     !$omp do schedule(runtime) private(T0, dTf_dS, transferVelocityRatio, a, b, c, rootSalinity)
     do iCell = 1, nCells
-      if (mask(iCell) == 0) cycle
+      if (mask(iCell) == 0) then
+        outAdvectiveHeatFlux(iCell) = 0.0_RKIND
+        cycle
+      end if
 
       T0 = ocn_freezing_temperature(salinity=0.0_RKIND, pressure=interfacePressure(iCell), &
                                     inLandIceCavity=.true.)
