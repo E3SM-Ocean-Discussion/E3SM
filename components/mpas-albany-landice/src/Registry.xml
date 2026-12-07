@@ -595,6 +595,10 @@
 			    description="If config_ocean_melt_fraction_coupling is .true., the thickness up to which MALI makes each floating cell's ice available for the ocean to melt.  It must exceed the largest melt in one coupling interval, so that melt under thicker ice is not limited."
 			    possible_values="Any positive real value"
 		/>
+		<nml_option name="config_ocean_melt_debt_redistribution" type="character" default_value="neighbors" units="unitless"
+			    description="If config_ocean_melt_fraction_coupling is .true., how ocean-melt debt is repaid.  With 'neighbors', from the cell's own floating ice and then its neighbors', carrying what remains to the next coupling interval.  With 'basin', the same, and then debt still owed is spread over the floating ice of each basin labeled by iceBasinId, in proportion to each cell's floating ice and at most all of it, in the same time step.  With 'basin', a cell whose iceBasinId is 0 (no basin) stops the run if it holds floating ice or debt its neighbors could not repay."
+			    possible_values="'neighbors' or 'basin'"
+		/>
 	</nml_record>
 
 	<nml_record name="physical_parameters" in_defaults="true">
@@ -941,6 +945,7 @@
                         <var name="floatingBasalMassBal"/>
                         <var name="oceanCoverageFraction"/>
                         <var name="oceanMapRowSum"/>
+                        <var name="iceBasinId"/>
                         <var name="surfaceAirTemperature"/>
                         <var name="basalHeatFlux"/>
                         <var name="eigencalvingParameter"/>
@@ -1056,6 +1061,7 @@
                         <var name="oceanMeltFractionRemovedPositive"/>
                         <var name="oceanMeltFractionRemovedNegative"/>
                         <var name="oceanMeltDebt"/>
+                        <var name="iceBasinId"/>
                         <var name="regionCellMasks"/>
                         <var name="regionEdgeMasks"/>
                         <!-- If restart file sizes become too large, eigencalvingParameter,
@@ -1536,7 +1542,13 @@ is the value of that variable from the *previous* time level!
                      description="The ice mass the ocean melted that MALI has not yet removed, per unit cell area: melt that the cell's ice could not cover in the first time step of a coupling interval, less what has since been repaid from the cell's own floating ice or its neighbors'.  Repaid in the first time step of each coupling interval.  Used if config_ocean_melt_fraction_coupling is .true."
                 />
                 <var name="oceanMeltDebtRepaidThickness" type="real" dimensions="nCells Time" units="m"
-                     description="The ice thickness removed from the cell in the first time step of the current coupling interval to repay ocean-melt debt, its own or its neighbors'.  Used if config_ocean_melt_fraction_coupling is .true."
+                     description="The ice thickness removed from the cell in the first time step of the current coupling interval to repay ocean-melt debt, its own, its neighbors' or, with config_ocean_melt_debt_redistribution = 'basin', its basin's.  Used if config_ocean_melt_fraction_coupling is .true."
+                />
+                <var name="oceanMeltDebtBasinRepaidThickness" type="real" dimensions="nCells Time" units="m"
+                     description="The part of oceanMeltDebtRepaidThickness removed to repay debt spread over the cell's basin.  Used if config_ocean_melt_fraction_coupling is .true. and config_ocean_melt_debt_redistribution is 'basin'."
+                />
+                <var name="iceBasinId" type="integer" dimensions="nCells" units="unitless" default_value="0"
+                     description="The basin each cell belongs to, numbered from 1; 0 means no basin.  Fixed for the run.  Idealized configurations use 1 on every cell.  Ocean-melt debt that a cell and its neighbors cannot repay is spread over the floating ice of its basin if config_ocean_melt_debt_redistribution is 'basin'."
                 />
                 <var name="connectedOceanMask" type="integer" dimensions="nCells Time" units=""
                         description="grid cells below sea level and without grounded ice connected to open ocean (i.e., open ocean plus ice shelves ignoring floating ice over subglacial lakes).  0=no, 1=yes"
