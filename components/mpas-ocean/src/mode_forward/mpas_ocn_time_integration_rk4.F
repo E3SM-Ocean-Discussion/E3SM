@@ -192,6 +192,7 @@ module ocn_time_integration_rk4
       real (kind=RKIND), pointer :: forcingTimeIncrement
       real (kind=RKIND), dimension(:), pointer :: tidalInputMask, tidalBCValue
       real (kind=RKIND), dimension(:,:), pointer :: restingThickness
+      real (kind=RKIND), dimension(:,:), pointer :: tidalDirectLayerThicknessTendency
       real (kind=RKIND) :: totalDepth
 
       real (kind=RKIND), dimension(:), pointer :: &
@@ -714,6 +715,9 @@ module ocn_time_integration_rk4
 
          ! direct application of tidal boundary condition
          if (config_use_tidal_forcing .and. trim(config_tidal_forcing_type) == 'direct') then
+           call mpas_pool_get_array(forcingPool, 'tidalDirectLayerThicknessTendency', &
+                                    tidalDirectLayerThicknessTendency)
+           tidalDirectLayerThicknessTendency(:,:) = 0.0_RKIND
            do iCell=1, nCells
              ! artificially assumes boolean mask for now, could generalize to tappered sponge layer
              if (tidalInputMask(iCell) == 1.0_RKIND) then
@@ -721,6 +725,12 @@ module ocn_time_integration_rk4
                totalDepth = 0.0_RKIND
                do k = minLevelCell(iCell), maxLevelCell(iCell)
                  totalDepth = totalDepth + restingThickness(k,iCell)
+               end do
+
+               ! the thickness the time step produced, before the tidal boundary condition
+               ! replaces it
+               do k = minLevelCell(iCell), maxLevelCell(iCell)
+                 tidalDirectLayerThicknessTendency(k, iCell) = layerThicknessNew(k, iCell)
                end do
 
                ! only modify layer thicknesses on tidal boundary
@@ -736,6 +746,12 @@ module ocn_time_integration_rk4
                                          bottomDepth(iCell), &
                                          layerThicknessNew(1,iCell) )
                end if
+
+               ! the thickness the tidal boundary condition adds, per unit time
+               do k = minLevelCell(iCell), maxLevelCell(iCell)
+                 tidalDirectLayerThicknessTendency(k, iCell) = &
+                    (layerThicknessNew(k, iCell) - tidalDirectLayerThicknessTendency(k, iCell)) / dt
+               end do
 
              end if
            end do
