@@ -546,6 +546,13 @@ contains
       ! zero this step, not the value from the last step that formed frazil
       frazilIceFreshwaterFlux = 0.0_RKIND
 
+      ! and their accumulated frazil is unchanged.  The new time level holds
+      ! the previous step's values until it is set here, and the coupler
+      ! resets only the current one, so carry the current values forward.
+      accumulatedFrazilIceMassNew = accumulatedFrazilIceMassOld
+      accumulatedFrazilIceSalinityNew = accumulatedFrazilIceSalinityOld
+      accumulatedLandIceFrazilMassNew = accumulatedLandIceFrazilMassOld
+
       ! initialize frazil salinity conservation field
       lowSalinityFrazilIce = 0.0_RKIND
 
@@ -726,7 +733,8 @@ contains
         enddo   ! do k=kBottom,minLevelCell,-1
 
         ! accumulate frazil mass to column total
-        ! note: the accumulatedFrazilIceMass (at both time levels) is reset to zero after being sent to the coupler
+        ! note: the coupler resets only the current time level of accumulatedFrazilIceMass to zero after
+        ! sending it; the new time level is set from the current one before this loop
         accumulatedFrazilIceMassNew(iCell) = accumulatedFrazilIceMassOld(iCell) + sumNewFrazilIceThickness &
            * config_frazil_ice_density
 
