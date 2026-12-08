@@ -3774,17 +3774,18 @@ contains
 
        o2x_o(index_o2x_Faoo_h2otemp, n) = avgTotalFreshWaterTemperatureFlux(i) * rho_sw * cp_sw
 
-       ! Cryo fields
+       ! Cryo fields.  The coupler has them only with flds_polar, so each is
+       ! set only if it is in o2x (its index is 0 otherwise).
        if (trim(config_land_ice_flux_mode) == 'active' .or. trim(config_land_ice_flux_mode) == 'data') then
-          o2x_o(index_o2x_Foxo_ismw, n)  = avgLandIceFreshwaterFlux(i)
-          o2x_o(index_o2x_Foxo_ismh, n)  = avgLandIceHeatFlux(i)
+          if (index_o2x_Foxo_ismw > 0) o2x_o(index_o2x_Foxo_ismw, n)  = avgLandIceFreshwaterFlux(i)
+          if (index_o2x_Foxo_ismh > 0) o2x_o(index_o2x_Foxo_ismh, n)  = avgLandIceHeatFlux(i)
        endif
        if (config_remove_ais_river_runoff) then
-          o2x_o(index_o2x_Foxo_rrofl, n) = avgRemovedRiverRunoffFlux(i)
+          if (index_o2x_Foxo_rrofl > 0) o2x_o(index_o2x_Foxo_rrofl, n) = avgRemovedRiverRunoffFlux(i)
        endif
        if (config_remove_ais_ice_runoff) then
-          o2x_o(index_o2x_Foxo_rrofi, n) = avgRemovedIceRunoffFlux(i)
-          o2x_o(index_o2x_Foxo_rrofih, n) = avgRemovedIceRunoffHeatFlux(i)
+          if (index_o2x_Foxo_rrofi > 0) o2x_o(index_o2x_Foxo_rrofi, n) = avgRemovedIceRunoffFlux(i)
+          if (index_o2x_Foxo_rrofih > 0) o2x_o(index_o2x_Foxo_rrofih, n) = avgRemovedIceRunoffHeatFlux(i)
        endif
 
        if ( frazilIceActive ) then
@@ -3828,8 +3829,11 @@ contains
              o2x_o(index_o2x_Fioo_q, n)  = 0.0_RKIND
              o2x_o(index_o2x_Fioo_frazil, n) = 0.0_RKIND
              if (trim(config_land_ice_flux_mode) == 'active' .or. trim(config_land_ice_flux_mode) == 'data') then
-                o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceMass(i) * config_frazil_heat_of_fusion / ocn_cpl_dt
-                o2x_o(index_o2x_Foxo_frazil_li, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
+                ! only with flds_polar, as above
+                if (index_o2x_Foxo_q_li > 0) &
+                   o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceMass(i) * config_frazil_heat_of_fusion / ocn_cpl_dt
+                if (index_o2x_Foxo_frazil_li > 0) &
+                   o2x_o(index_o2x_Foxo_frazil_li, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
              endif
 
           end if
