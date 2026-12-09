@@ -2764,7 +2764,7 @@ contains
             ! water column's density may deviate significantly from that density
             h_crit = config_drying_min_cell_height * (maxLevelCell(iCell) - minLevelCell(iCell) + 1)
             ssh_crit = bottomDepth(iCell) - h_crit + config_land_ice_overburden_height
-            landIcePressureMax = gravity * config_land_ice_rho_ocean * ssh_crit
+            landIcePressureMax = gravity * rho_sw_floatation * ssh_crit
             surfacePressure(iCell) = surfacePressure(iCell) &
                                    + min(landIcePressureMax, landIcePressure(iCell))
          end do

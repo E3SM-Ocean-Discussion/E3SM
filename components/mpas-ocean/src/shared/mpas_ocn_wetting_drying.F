@@ -110,7 +110,7 @@ contains
          ! the depth at which floatation occurs with full land ice pressure
          ! (may be below the bathymetry) (gravity is positive), with the same
          ! density as the land-ice draft
-         ssh_floatation(iCell) = - landIcePressure(iCell) / (gravity * config_land_ice_rho_ocean)
+         ssh_floatation(iCell) = - landIcePressure(iCell) / (gravity * rho_sw_floatation)
 
       end do
       !$omp end do
