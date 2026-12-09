@@ -959,7 +959,7 @@ module ocn_time_integration_lts
 
     ! direct application of tidal boundary condition
     if (config_use_tidal_forcing .and. trim(config_tidal_forcing_type) == 'direct') then
-       call  ocn_lts_apply_direct_tidal_bc(statePool, forcingPool, verticalMeshPool, 2)
+       call  ocn_lts_apply_direct_tidal_bc(statePool, forcingPool, verticalMeshPool, 2, dt)
     end if
 
     if (config_prescribe_velocity) then
@@ -1537,7 +1537,7 @@ module ocn_time_integration_lts
 
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   subroutine ocn_lts_apply_direct_tidal_bc(statePool, forcingPool, verticalMeshPool, timeLevelIn)!{{{
+   subroutine ocn_lts_apply_direct_tidal_bc(statePool, forcingPool, verticalMeshPool, timeLevelIn, dt)!{{{
 
    type (mpas_pool_type), intent(inout) :: statePool
 
@@ -1545,17 +1545,23 @@ module ocn_time_integration_lts
 
    integer, intent(in) :: timeLevelIn
 
+   real (kind=RKIND), intent(in) :: dt
+
    integer :: iCell, k
 
    real (kind=RKIND) :: totalDepth
    real (kind=RKIND), dimension(:,:), pointer :: layerThicknessNew, restingThickness
+   real (kind=RKIND), dimension(:,:), pointer :: tidalDirectLayerThicknessTendency
    real (kind=RKIND), dimension(:), pointer :: tidalInputMask, tidalBCValue
 
    call mpas_pool_get_array(statePool, 'layerThickness', layerThicknessNew, timeLevelIn)
    call mpas_pool_get_array(forcingPool, 'tidalInputMask', tidalInputMask)
    call mpas_pool_get_array(forcingPool, 'tidalBCValue', tidalBCValue)
+   call mpas_pool_get_array(forcingPool, 'tidalDirectLayerThicknessTendency', &
+                            tidalDirectLayerThicknessTendency)
    call mpas_pool_get_array(verticalMeshPool, 'restingThickness', restingThickness)
 
+   tidalDirectLayerThicknessTendency(:,:) = 0.0_RKIND
    do iCell=1, nCellsOwned
       if (tidalInputMask(iCell) == 1.0_RKIND) then
          ! compute total depth for relative thickness contribution
@@ -1563,9 +1569,19 @@ module ocn_time_integration_lts
          do k = minLevelCell(iCell), maxLevelCell(iCell)
             totalDepth = totalDepth + restingThickness(k,iCell)
          end do
+         ! the thickness the time step produced, before the tidal boundary condition
+         ! replaces it
+         do k = minLevelCell(iCell), maxLevelCell(iCell)
+            tidalDirectLayerThicknessTendency(k, iCell) = layerThicknessNew(k, iCell)
+         end do
          ! only modify layer thicknesses on tidal boundary
          do k = minLevelCell(iCell), maxLevelCell(iCell)
             layerThicknessNew(k, iCell) = tidalInputMask(iCell)*(tidalBCValue(iCell) + bottomDepth(iCell))*(restingThickness(k,iCell)/totalDepth)
+         end do
+         ! the thickness the tidal boundary condition adds, per unit time
+         do k = minLevelCell(iCell), maxLevelCell(iCell)
+            tidalDirectLayerThicknessTendency(k, iCell) = &
+               (layerThicknessNew(k, iCell) - tidalDirectLayerThicknessTendency(k, iCell)) / dt
          end do
       end if
    end do

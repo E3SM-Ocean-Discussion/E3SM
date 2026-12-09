@@ -261,6 +261,7 @@ contains
           accumulatedLandIceFrazilMass, frazilIceFreshwaterFlux
 
       real (kind=RKIND), dimension(:,:), pointer :: frazilLayerThicknessTendency
+      real (kind=RKIND), dimension(:,:), pointer :: tidalDirectLayerThicknessTendency
 
       real (kind=RKIND), dimension(:), pointer :: minGlobalStats,maxGlobalStats,sumGlobalStats, averages, rms, verticalSumMins, &
           verticalSumMaxes
@@ -272,7 +273,7 @@ contains
 
       ! package flags
       logical, pointer :: frazilIcePkgActive, landIceFluxesPkgActive
-      logical, pointer :: thicknessFilterActive
+      logical, pointer :: thicknessFilterActive, tidalForcingPkgActive
 
       real (kind=RKIND), dimension(:), allocatable :: restoringSaltFlux
 
@@ -283,6 +284,7 @@ contains
       call mpas_pool_get_package(ocnPackages, 'landIceFluxesPKGActive', landIceFluxesPkgActive)
       call mpas_pool_get_package(ocnPackages, 'frazilIceActive', frazilIcePkgActive)
       call mpas_pool_get_package(ocnPackages, 'thicknessFilterActive', thicknessFilterActive)
+      call mpas_pool_get_package(ocnPackages, 'tidalForcingActive', tidalForcingPkgActive)
 
       ! write out data to Analysis Member output
       call mpas_pool_get_subpool(domain % blocklist % structs, 'globalStatsAM', globalStatsAMPool)
@@ -365,6 +367,10 @@ contains
          call mpas_pool_get_array(forcingPool, 'iceRunoffFlux', iceRunoffFlux)
          call mpas_pool_get_array(forcingPool, 'rainFlux', rainFlux)
          call mpas_pool_get_array(forcingPool, 'frazilLayerThicknessTendency', frazilLayerThicknessTendency)
+         if (tidalForcingPkgActive) then
+            call mpas_pool_get_array(forcingPool, 'tidalDirectLayerThicknessTendency', &
+                                     tidalDirectLayerThicknessTendency)
+         end if
          call mpas_pool_get_array(forcingPool, 'landIceFreshwaterFlux', landIceFreshwaterFlux)
          call mpas_pool_get_array(forcingPool, 'landIceFreshwaterFluxTotal', landIceFreshwaterFluxTotal)
          call mpas_pool_get_array(forcingPool, 'frazilIceFreshwaterFlux', frazilIceFreshwaterFlux)
@@ -1066,6 +1072,31 @@ contains
          verticalSumMins(variableIndex) = mins(variableIndex)
          verticalSumMaxes(variableIndex) = maxes(variableIndex)
 
+         ! tidalDirectLayerThicknessTendency
+         variableIndex = variableIndex + 1
+         if (tidalForcingPkgActive) then
+            call ocn_compute_field_area_weighted_local_stats_max_level(dminfo, nVertLevels, nCellsSolve, &
+                               minLevelCell(1:nCellsSolve), maxLevelCell(1:nCellsSolve), areaCell(1:nCellsSolve), &
+                               tidalDirectLayerThicknessTendency(:,1:nCellsSolve), &
+                               sums_tmp(variableIndex), sumSquares_tmp(variableIndex), &
+                               mins_tmp(variableIndex), maxes_tmp(variableIndex), &
+                               verticalSumMins_tmp(variableIndex), &
+                               verticalSumMaxes_tmp(variableIndex))
+         else
+            sums_tmp(variableIndex) = 0.0_RKIND
+            sumSquares_tmp(variableIndex) = 0.0_RKIND
+            mins_tmp(variableIndex) = 0.0_RKIND
+            maxes_tmp(variableIndex) = 0.0_RKIND
+            verticalSumMins_tmp(variableIndex) = 0.0_RKIND
+            verticalSumMaxes_tmp(variableIndex) = 0.0_RKIND
+         end if
+         sums(variableIndex) = sums(variableIndex) + sums_tmp(variableIndex)
+         sumSquares(variableIndex) = sumSquares(variableIndex) + sumSquares_tmp(variableIndex)
+         mins(variableIndex) = min(mins(variableIndex), mins_tmp(variableIndex))
+         maxes(variableIndex) = max(maxes(variableIndex), maxes_tmp(variableIndex))
+         verticalSumMins(variableIndex) = min(verticalSumMins(variableIndex), verticalSumMins_tmp(variableIndex))
+         verticalSumMaxes(variableIndex) = max(verticalSumMaxes(variableIndex), verticalSumMaxes_tmp(variableIndex))
+
 
          deallocate(workArray)
 
@@ -1386,6 +1417,11 @@ contains
          averages(variableIndex) = 0.0_RKIND
          rms(variableIndex) = 0.0_RKIND
       end if
+
+      ! tidalDirectLayerThicknessTendency
+      variableIndex = variableIndex + 1
+      averages(variableIndex) = sums(variableIndex)/(areaCellGlobal*nVertLevels)
+      rms(variableIndex) = sqrt(sumSquares(variableIndex)/(areaCellGlobal*nVertLevels))
 
       if (config_scale_dismf_by_removed_ice_runoff) then
          block => domain % blocklist

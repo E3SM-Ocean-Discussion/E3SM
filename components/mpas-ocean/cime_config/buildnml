@@ -1392,6 +1392,7 @@ def buildnml(case, caseroot, compname):
             lines.append('    <var name="windStressMeridional"/>')
             lines.append('    <var name="ekeCorrection"/>')
             lines.append('    <var name="frazilLayerThicknessTendency"/>')
+            lines.append('    <var name="tidalDirectLayerThicknessTendency"/>')
             lines.append('    <var_array name="avgValueWithinOceanRegion"/>')
             lines.append('    <var_array name="avgValueWithinOceanLayerRegion"/>')
             lines.append('    <var_array name="avgValueWithinOceanVolumeRegion"/>')
