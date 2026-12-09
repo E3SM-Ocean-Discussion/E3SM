@@ -651,20 +651,6 @@ contains
     ! by one coupling interval, at which point we expect the clocks to be OUT of sync.)
     call check_clocks_sync(domain % clock, Eclock, ierr)
 
-    ! The coupler's areas are the mesh's areas divided by the square of its
-    ! sphere_radius.  Other components convert theirs with E3SM's radius, so
-    ! a planar mesh with another radius would exchange fluxes that don't
-    ! conserve.
-    if (.not. domain % on_a_sphere) then
-       if (abs(domain % sphere_radius - SHR_CONST_REARTH) > &
-           1.0e-10_RKIND * SHR_CONST_REARTH) then
-          call mpas_log_write('ocn_comp_mct ERROR: the planar mesh''s ' // &
-             'sphere_radius, $r m, is not E3SM''s radius, $r m.', &
-             MPAS_LOG_CRIT, realArgs=(/ domain % sphere_radius, &
-             real(SHR_CONST_REARTH, RKIND) /))
-       end if
-    end if
-
 !-----------------------------------------------------------------------
 !
 !   initialize MCT attribute vectors and indices
@@ -1715,6 +1701,7 @@ contains
     integer, dimension(:), pointer :: landIceMask
 
     real (kind=RKIND), pointer :: sphere_radius
+    real (kind=RKIND) :: areaRadius
 
     r2d = 180.0/pii
 
@@ -1805,9 +1792,16 @@ contains
        call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
 
        call mpas_pool_get_config(meshPool, 'sphere_radius', sphere_radius)
+       ! Convert m^2 to rad^2 with the same radius the coupler uses to
+       ! convert back.  A planar mesh's sphere_radius need not be E3SM's.
+       if (domain % on_a_sphere) then
+          areaRadius = sphere_radius
+       else
+          areaRadius = real(SHR_CONST_REARTH, RKIND)
+       end if
        do i = 1, nCellsSolve
           n = n + 1
-          data(n) = areaCell(i) / (sphere_radius * sphere_radius)
+          data(n) = areaCell(i) / (areaRadius * areaRadius)
        end do
        block_ptr => block_ptr % next
     end do
@@ -1894,6 +1888,7 @@ contains
     integer, dimension(:), pointer :: landIceMask
 
     real (kind=RKIND), pointer :: sphere_radius
+    real (kind=RKIND) :: areaRadius
 
     integer nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
     integer arrsize, ent_type
@@ -1967,9 +1962,16 @@ contains
        call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
 
        call mpas_pool_get_config(meshPool, 'sphere_radius', sphere_radius)
+       ! Convert m^2 to rad^2 with the same radius the coupler uses to
+       ! convert back.  A planar mesh's sphere_radius need not be E3SM's.
+       if (domain % on_a_sphere) then
+          areaRadius = sphere_radius
+       else
+          areaRadius = real(SHR_CONST_REARTH, RKIND)
+       end if
        do i = 1, nCellsSolve
           n = n + 1
-          data(n) = areaCell(i) / (sphere_radius * sphere_radius)
+          data(n) = areaCell(i) / (areaRadius * areaRadius)
        end do
        block_ptr => block_ptr % next
     end do
