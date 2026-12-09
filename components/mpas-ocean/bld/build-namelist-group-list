@@ -31,7 +31,6 @@ my @groups = qw(run_modes
                 rayleigh_damping
                 vegetation_drag
                 wetting_drying
-                ocean_constants
                 pressure_gradient
                 eos
                 eos_linear

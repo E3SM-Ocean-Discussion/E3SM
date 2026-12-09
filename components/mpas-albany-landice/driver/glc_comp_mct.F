@@ -2094,6 +2094,7 @@ contains
             else
                iceOceanInterfaceTemperature(i) = config_invalid_value_ocn_intr_temp
             endif
+            if (nISMIP6OceanLayers > 0) then
             if (importTF .or. importTFMask) then
                do iLev = 1, nISMIP6OceanLayers
                   fractionalMaskVal = x2g_g(index_x2g_So_tf3d_mask(iLev), n)
@@ -2109,6 +2110,7 @@ contains
                      if (importTF) ismip6shelfMelt_3dThermalForcing(iLev, i) = config_invalid_value_TF
                   endif
                enddo
+            endif
             endif
 !            surfaceTemperature(i) = x2g_g(index_x2g_Sl_tsrf, n)
 !JW            basalOceanHeatflx(i) = x2g_g(index_x2g_Fogo_qiceh, n)

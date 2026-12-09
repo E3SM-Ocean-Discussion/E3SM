@@ -729,7 +729,7 @@ contains
     use shr_pio_mod, only : shr_pio_init1, shr_pio_init2
     use seq_comm_mct, only: num_inst_driver
 #if defined(MPINIT_WORKAROUND) && (MPINIT_WORKAROUND == 1)
-    use atm_comp_mct, only: atm_init_hip_mct
+    use iso_c_binding, only: c_int
 #endif
 #ifndef NO_MPIMOD
     use mpi
@@ -755,11 +755,22 @@ contains
     integer(i8) :: irtc_rate          ! factor to convert time to seconds
 
     integer :: tmode ! Thread mode provided by the MPI library
+
+#if defined(MPINIT_WORKAROUND) && (MPINIT_WORKAROUND == 1)
+    ! HIP must be initialized before MPI_Init for GPU-aware Cray MPICH. Call the
+    ! HIP runtime directly so this works for any component.
+    interface
+       integer(c_int) function hipInit(flags) bind(C, name="hipInit")
+         import :: c_int
+         integer(c_int), value :: flags
+       end function hipInit
+    end interface
+#endif
     
     beg_count = shr_sys_irtc(irtc_rate)
     
 #if defined(MPINIT_WORKAROUND) && (MPINIT_WORKAROUND == 1)
-    call atm_init_hip_mct()
+    ierr = hipInit(0_c_int)
 #endif
 #if defined(MPI_INIT_THREADED)
     call mpi_init_thread(MPI_THREAD_MULTIPLE, tmode, ierr)
@@ -2112,7 +2123,7 @@ contains
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
-       call component_init_aream(infodata, rof_c2_ocn, glc_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
+       call component_init_aream(infodata, rof_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
             samegrid_ro, samegrid_lg, samegrid_og, samegrid_az)
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
@@ -2617,10 +2628,10 @@ contains
     character(len=28)     :: c_mprof_file
 
 101 format( A, i10.8, i8, 12A, A, F8.2, A, F8.2 )
-102 format( A, i10.8, i8, A, 8L3 )
+102 format( A, i10.8, i8, A, 9L3 )
 103 format( 5A )
 104 format( A, i10.8, i8)
-105 format( A, i10.8, i8, A, f10.2, A, f10.2, A, A, i5, A, A)
+105 format( A, i10.8, i8, A, f10.2, A, f10.2, A, A, i8, A, A)
 108 format( A, f10.2, A, i8.8)
 109 format( A, 2f10.3)
 110 format( A,   999999999(:, A8,  i0, A8,  i0) )
@@ -2947,7 +2958,7 @@ contains
        if (iamroot_CPLID) then
           if (loglevel > 1) then
              write(logunit,102) ' Alarm_state: model date = ',ymd,tod, &
-                  ' aliogrw run alarms = ',  atmrun_alarm, lndrun_alarm, &
+                  ' aliogrwei run alarms = ',  atmrun_alarm, lndrun_alarm, &
                   icerun_alarm, ocnrun_alarm, glcrun_alarm, &
                   rofrun_alarm, wavrun_alarm, esprun_alarm, iacrun_alarm
              write(logunit,102) ' Alarm_state: model date = ',ymd,tod, &
@@ -4073,7 +4084,7 @@ contains
     !----------------------------------------------------
     ! "startup" wait
     !----------------------------------------------------
-    if (iamin_CPLALLOCNID) then
+    if (iamin_CPLALLOCNID .and. cpl2ocn_first) then
        ! want to know the time the ocean pes waited for the cpl pes
        ! at the first ocnrun_alarm, min ocean wait is wait time
        ! do not use t_barrierf here since it can be "off", use mpi_barrier
