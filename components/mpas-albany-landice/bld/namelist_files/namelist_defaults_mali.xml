@@ -134,6 +134,7 @@
 <config_min_floating_frac>0.01</config_min_floating_frac>
 <config_ocean_melt_fraction_coupling>.false.</config_ocean_melt_fraction_coupling>
 <config_ocean_melt_reference_thickness>10.0</config_ocean_melt_reference_thickness>
+<config_ocean_melt_debt_redistribution>'neighbors'</config_ocean_melt_debt_redistribution>
 
 <!-- physical_parameters -->
 <config_ice_density>910.0</config_ice_density>

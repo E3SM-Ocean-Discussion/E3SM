@@ -1033,6 +1033,14 @@ Valid values: Any positive real value
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_ocean_melt_debt_redistribution" type="char*1024"
+	category="iceshelf_melt" group="iceshelf_melt">
+If config_ocean_melt_fraction_coupling is .true., how ocean-melt debt is repaid.  With 'neighbors', from the cell's own floating ice and then its neighbors', carrying what remains to the next coupling interval.  With 'basin', the same, and then debt still owed is spread over the floating ice of each basin labeled by iceBasinId, in proportion to each cell's floating ice and at most all of it, in the same time step.  With 'basin', a cell whose iceBasinId is 0 (no basin) stops the run if it holds floating ice or debt its neighbors could not repay.
+
+Valid values: 'neighbors' or 'basin'
+Default: Defined in namelist_defaults.xml
+</entry>
+
 
 <!-- physical_parameters -->
 
