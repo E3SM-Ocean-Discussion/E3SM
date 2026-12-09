@@ -1552,6 +1552,7 @@ module ocn_time_integration_lts
    real (kind=RKIND) :: totalDepth
    real (kind=RKIND), dimension(:,:), pointer :: layerThicknessNew, restingThickness
    real (kind=RKIND), dimension(:,:), pointer :: tidalDirectLayerThicknessTendency
+   real (kind=RKIND), dimension(:), pointer :: tidalDirectColumnThicknessTendency
    real (kind=RKIND), dimension(:), pointer :: tidalInputMask, tidalBCValue
 
    call mpas_pool_get_array(statePool, 'layerThickness', layerThicknessNew, timeLevelIn)
@@ -1561,7 +1562,10 @@ module ocn_time_integration_lts
                             tidalDirectLayerThicknessTendency)
    call mpas_pool_get_array(verticalMeshPool, 'restingThickness', restingThickness)
 
+   call mpas_pool_get_array(forcingPool, 'tidalDirectColumnThicknessTendency', &
+                            tidalDirectColumnThicknessTendency)
    tidalDirectLayerThicknessTendency(:,:) = 0.0_RKIND
+   tidalDirectColumnThicknessTendency(:) = 0.0_RKIND
    do iCell=1, nCellsOwned
       if (tidalInputMask(iCell) == 1.0_RKIND) then
          ! compute total depth for relative thickness contribution
@@ -1582,6 +1586,8 @@ module ocn_time_integration_lts
          do k = minLevelCell(iCell), maxLevelCell(iCell)
             tidalDirectLayerThicknessTendency(k, iCell) = &
                (layerThicknessNew(k, iCell) - tidalDirectLayerThicknessTendency(k, iCell)) / dt
+            tidalDirectColumnThicknessTendency(iCell) = tidalDirectColumnThicknessTendency(iCell) + &
+               tidalDirectLayerThicknessTendency(k, iCell)
          end do
       end if
    end do
