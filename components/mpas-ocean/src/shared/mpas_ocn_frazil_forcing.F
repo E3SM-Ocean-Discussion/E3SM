@@ -450,6 +450,7 @@ contains
       real (kind=RKIND), dimension(:,:), pointer :: frazilTemperatureTendency
       real (kind=RKIND), dimension(:,:), pointer :: frazilSalinityTendency
       real (kind=RKIND), dimension(:), pointer :: frazilSurfacePressure
+      real (kind=RKIND), dimension(:), pointer :: frazilColumnThicknessTendency
       real (kind=RKIND), dimension(:), pointer :: lowSalinityFrazilIce
       integer, dimension(:), pointer :: landIceMask, landIceFloatingMask
       real (kind=RKIND), dimension(:), pointer :: landIceGlcFloatingFraction
@@ -527,6 +528,7 @@ contains
       call mpas_pool_get_array(forcingPool, 'frazilSalinityTendency', frazilSalinityTendency)
       call mpas_pool_get_array(forcingPool, 'frazilLayerThicknessTendency', frazilLayerThicknessTendency)
       call mpas_pool_get_array(forcingPool, 'frazilSurfacePressure', frazilSurfacePressure)
+      call mpas_pool_get_array(forcingPool, 'frazilColumnThicknessTendency', frazilColumnThicknessTendency)
       call mpas_pool_get_array(forcingPool, 'lowSalinityFrazilIce', lowSalinityFrazilIce)
       call mpas_pool_get_array(forcingPool, 'landIceMask', landIceMask)
       call mpas_pool_get_array(forcingPool, 'landIceFloatingMask', landIceFloatingMask)
@@ -770,6 +772,20 @@ contains
            endif
          endif ! if frazil ice is formed
       enddo   ! do iCell = 1, nCells
+      !$omp end do
+      !$omp end parallel
+
+      ! the column total of the thickness tendency, which the time step about to be
+      ! taken applies
+      !$omp parallel
+      !$omp do schedule(runtime) private(k)
+      do iCell = 1, nCells
+         frazilColumnThicknessTendency(iCell) = 0.0_RKIND
+         do k = minLevelCell(iCell), maxLevelCell(iCell)
+            frazilColumnThicknessTendency(iCell) = frazilColumnThicknessTendency(iCell) + &
+                                                   frazilLayerThicknessTendency(k,iCell)
+         end do
+      end do
       !$omp end do
       !$omp end parallel
 

@@ -1340,6 +1340,8 @@ def buildnml(case, caseroot, compname):
             lines.append('    <var_array name="activeTracerVertMixTendency"/>')
             lines.append('    <var_array name="avgValueWithinOceanLayerRegion"/>')
             lines.append('    <var_array name="avgValueWithinOceanVolumeRegion"/>')
+            lines.append('    <var name="frazilColumnThicknessTendency"/>')
+            lines.append('    <var name="tidalDirectColumnThicknessTendency"/>')
             if case.get_value('COMP_WAV') == 'ww3' and case.get_value('COMP_OCN') == 'mpaso':
                 lines.append('    <var name="peakWaveFrequency"/>')
                 lines.append('    <var name="peakWaveDirection"/>')

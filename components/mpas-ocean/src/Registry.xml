@@ -4579,12 +4579,20 @@
 			 description="change in layer thickness that direct tidal forcing (config_tidal_forcing_type = 'direct') applies at the end of each time step, divided by the time step; zero in cells it does not force"
 			 packages="tidalForcing"
 		/>
+		<var name="tidalDirectColumnThicknessTendency" type="real" dimensions="nCells Time" units="m s^-1"
+			 description="vertical sum of tidalDirectLayerThicknessTendency: the change in water-column thickness that direct tidal forcing applies at the end of each time step, divided by the time step; positive where it adds volume"
+			 packages="tidalForcing"
+		/>
 
 		<!-- Input fields for forcing due to frazil ice -->
 
 		<!-- Output fields for forcing due to frazil ice -->
 		<var name="frazilLayerThicknessTendency" type="real" dimensions="nVertLevels nCells Time" units="m s^-1"
 			 description="layer thickness tendency due to frazil processes"
+			 packages="frazilIce"
+		/>
+		<var name="frazilColumnThicknessTendency" type="real" dimensions="nCells Time" units="m s^-1"
+			 description="vertical sum of frazilLayerThicknessTendency: the water-column thickness tendency that frazil processes apply in each time step; negative where frazil forms"
 			 packages="frazilIce"
 		/>
 		<var name="frazilTemperatureTendency" type="real" dimensions="nVertLevels nCells Time" units="m C s^-1"
