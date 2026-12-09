@@ -41,7 +41,9 @@ module controlMod
   use elm_varcon              , only: h2osno_max
   use FanMod                  , only: nh4_ads_coef
   use AllocationMod           , only: nu_com_phosphatase,nu_com_nfix
+  use elm_varctl              , only: use_lake_wat_storage, lake_evap_cap_method
   use seq_drydep_mod          , only: drydep_method, DD_XLND, n_drydep
+  use elm_varctl              , only: onset_gdd_extension
   use EcosystemBalanceCheckMod, only: bgc_balance_check_tolerance => balance_check_tolerance
   use elm_varpar              , only: elmfates_carbon_only
   use elm_varpar              , only: elmfates_cnp
@@ -71,6 +73,10 @@ module controlMod
                         use_IM2_hillslope_hydrology, &
                         do_budgets, budget_inst, budget_daily, budget_month, &
                         budget_ann, budget_ltann, budget_ltend, &
+                        do_import_export_stats, import_export_stats_inst, &
+                        import_export_stats_daily, import_export_stats_month, &
+                        import_export_stats_ann, import_export_stats_ltann, &
+                        import_export_stats_ltend, &
                         use_lnd_rof_two_way, use_ocn_lnd_one_way, &
                         use_modified_infil, use_polygonal_tundra, use_arctic_init, &
                         iundef, nsrest, rundef, scmlat, scmlon, single_column, &
@@ -353,9 +359,12 @@ contains
     ! bgc & pflotran interface
     namelist /elm_inparm/ use_elm_interface, use_elm_bgc, use_pflotran
 
+    ! onset_gdd_extension in plant phenology
+    namelist /elm_inparm/ onset_gdd_extension
+
     namelist /elm_inparm/ use_dynroot
 
-    namelist /elm_inparm/ use_var_soil_thick, use_lake_wat_storage
+    namelist /elm_inparm/ use_var_soil_thick, use_lake_wat_storage, lake_evap_cap_method
 
     namelist /elm_inparm/ use_hydrstress
 
@@ -367,6 +376,12 @@ contains
     namelist /elm_inparm/ &
          do_budgets, budget_inst, budget_daily, budget_month, &
          budget_ann, budget_ltann, budget_ltend
+
+    namelist /elm_inparm/ &
+         do_import_export_stats, import_export_stats_inst, &
+         import_export_stats_daily, import_export_stats_month, &
+         import_export_stats_ann, import_export_stats_ltann, &
+         import_export_stats_ltend
  
     namelist /elm_inparm/ & 
          use_atm_downscaling_to_topunit, precip_downscaling_method
@@ -694,6 +709,15 @@ contains
             errMsg(__FILE__, __LINE__))
     endif
 
+    ! Lake evaporation cap method
+    if (trim(lake_evap_cap_method) /= 'none' .and. &
+        trim(lake_evap_cap_method) /= 'rain_snow' .and. &
+        trim(lake_evap_cap_method) /= 'rain_snow_h2osno' ) then
+       write(iulog,*)'lake_evap_cap_method = ',trim(lake_evap_cap_method), ' is not supported'
+       call endrun(msg=' ERROR:: choices are none, rain_snow, or rain_snow_h2osno' // &
+            errMsg(__FILE__, __LINE__))
+    endif
+
     if (masterproc) then
        write(iulog,*) 'Successfully initialized run control settings'
        write(iulog,*)
@@ -860,6 +884,8 @@ contains
 
     call mpi_bcast (use_lake_wat_storage, 1, MPI_LOGICAL, 0, mpicom, ier)
 
+    call mpi_bcast (lake_evap_cap_method, len(lake_evap_cap_method), MPI_CHARACTER, 0, mpicom, ier)
+
     if ((use_cn .or. use_fates) .and. use_vertsoilc) then
        ! vertical soil mixing variables
        call mpi_bcast (som_adv_flux, 1, MPI_REAL8,  0, mpicom, ier)
@@ -967,6 +993,9 @@ contains
     call mpi_bcast (use_elm_bgc, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_pflotran, 1, MPI_LOGICAL, 0, mpicom, ier)
 
+    ! phenology
+    call mpi_bcast (onset_gdd_extension, 1, MPI_LOGICAL, 0, mpicom, ier)
+
     !cpl_bypass
      call mpi_bcast (metdata_type,   len(metdata_type),   MPI_CHARACTER, 0, mpicom, ier)
      call mpi_bcast (metdata_bypass, len(metdata_bypass), MPI_CHARACTER, 0, mpicom, ier)
@@ -993,6 +1022,15 @@ contains
     call mpi_bcast (budget_ann   , 1, MPI_INTEGER, 0, mpicom, ier)
     call mpi_bcast (budget_ltann , 1, MPI_INTEGER, 0, mpicom, ier)
     call mpi_bcast (budget_ltend , 1, MPI_INTEGER, 0, mpicom, ier)
+
+    ! Statistics of fields imported from / exported to the coupler
+    call mpi_bcast (do_import_export_stats    , 1, MPI_LOGICAL, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_inst  , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_daily , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_month , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ann   , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ltann , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ltend , 1, MPI_INTEGER, 0, mpicom, ier)
 
     ! land river two way coupling
     call mpi_bcast (use_lnd_rof_two_way   , 1, MPI_LOGICAL, 0, mpicom, ier)
@@ -1047,6 +1085,7 @@ contains
     write(iulog,*) '    use_vertsoilc = ', use_vertsoilc
     write(iulog,*) '    use_var_soil_thick = ', use_var_soil_thick
     write(iulog,*) '    use_lake_wat_storage = ', use_lake_wat_storage
+    write(iulog,*) '    lake_evap_cap_method = ', lake_evap_cap_method
     write(iulog,*) '    use_extralakelayers = ', use_extralakelayers
     write(iulog,*) '    use_extrasnowlayers = ', use_extrasnowlayers
     write(iulog,*) '    use_firn_percolation_and_compaction = ', use_firn_percolation_and_compaction

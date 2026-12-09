@@ -106,6 +106,8 @@ module ocn_comp_mct
 
   ! Module variable to save accumulatedFrazilIceMass values before they are reset
   real (kind=RKIND), allocatable, private :: saved_accumulatedFrazilIceMass(:)
+  real (kind=RKIND), allocatable, private :: saved_accumulatedFrazilIceEnergy(:)
+  real (kind=RKIND), allocatable, private :: saved_accumulatedFrazilIceSalinity(:)
   integer, private :: saved_frazil_allocated_size = 0
   logical, private :: saved_frazil_initialized = .false.
 
@@ -127,7 +129,7 @@ module ocn_comp_mct
    integer :: itimestep, &  ! time step number for MPAS
               ocn_cpl_dt    ! length of coupling interval in seconds - set by coupler/ESMF
 
-   real (kind=RKIND) :: precFactor 
+   real (kind=RKIND) :: precFactor
 
    ! ramping the land-ice pressure imported from glc over a glc coupling interval
    logical, private :: rampLandIcePressure = .false.
@@ -254,10 +256,10 @@ contains
     real (kind=RKIND), pointer :: &
        runningMeanRemovedIceRunoff ! the area integrated, running mean of removed ice runoff from the ocean
 
-    ! freshwater balance adjustment 
+    ! freshwater balance adjustment
     logical, pointer :: config_use_precip_scaling
     character (len=StrKIND), pointer :: config_precip_scaling_mode
-    real (kind=RKIND), pointer :: SFWFScalingFactor ! scaling factor on freshwater fluxes 
+    real (kind=RKIND), pointer :: SFWFScalingFactor ! scaling factor on freshwater fluxes
     real(kind=RKIND), pointer :: scalingFactor
 
 #ifdef HAVE_MOAB
@@ -649,20 +651,6 @@ contains
     ! by one coupling interval, at which point we expect the clocks to be OUT of sync.)
     call check_clocks_sync(domain % clock, Eclock, ierr)
 
-    ! The coupler's areas are the mesh's areas divided by the square of its
-    ! sphere_radius.  Other components convert theirs with E3SM's radius, so
-    ! a planar mesh with another radius would exchange fluxes that don't
-    ! conserve.
-    if (.not. domain % on_a_sphere) then
-       if (abs(domain % sphere_radius - SHR_CONST_REARTH) > &
-           1.0e-10_RKIND * SHR_CONST_REARTH) then
-          call mpas_log_write('ocn_comp_mct ERROR: the planar mesh''s ' // &
-             'sphere_radius, $r m, is not E3SM''s radius, $r m.', &
-             MPAS_LOG_CRIT, realArgs=(/ domain % sphere_radius, &
-             real(SHR_CONST_REARTH, RKIND) /))
-       end if
-    end if
-
 !-----------------------------------------------------------------------
 !
 !   initialize MCT attribute vectors and indices
@@ -875,9 +863,9 @@ contains
        ! initialize scaled data ice-shelf melt fluxes based on remove ice runoff
        call ocn_init_scaled_dismf(domain)
 
-       ! Initialize the precipitation scaling scheme 
+       ! Initialize the precipitation scaling scheme
        call ocn_scaled_sfwf_init(domain)
-       ! Ensure a valid first guess at the initial time 
+       ! Ensure a valid first guess at the initial time
        call mpas_pool_get_config(domain % configs, 'config_use_precip_scaling', config_use_precip_scaling)
        if (config_use_precip_scaling) then
           call mpas_pool_get_config(domain % configs, 'config_precip_scaling_mode', config_precip_scaling_mode)
@@ -885,10 +873,10 @@ contains
           block_ptr => domain % blocklist
           call mpas_pool_get_subpool(block_ptr % structs, 'forcing', forcingPool)
           call mpas_pool_get_array(forcingPool, "SFWFScalingFactor", SFWFScalingFactor)
-          if (trim(config_precip_scaling_mode) == 'time-dependent') then 
+          if (trim(config_precip_scaling_mode) == 'time-dependent') then
             call mpas_pool_get_config(domain % configs, 'config_precip_scaling_initial_factor', scalingFactor)
           else if (trim(config_precip_scaling_mode) == 'constant') then
-            call mpas_pool_get_config(domain % configs, 'config_precip_scaling_constant_factor', scalingFactor) 
+            call mpas_pool_get_config(domain % configs, 'config_precip_scaling_constant_factor', scalingFactor)
           end if
           ! Broadcast the scalar to the field
           SFWFScalingFactor = scalingFactor
@@ -952,7 +940,7 @@ contains
       ! initialize scaled data ice-shelf melt fluxes based on remove ice runoff
        call ocn_init_scaled_dismf(domain)
 
-      ! initialize scaled data freshwater fluxes based on water balance relationship 
+      ! initialize scaled data freshwater fluxes based on water balance relationship
        call ocn_scaled_sfwf_init(domain)
 
     end if
@@ -1012,13 +1000,13 @@ contains
 
     !configuration for freshwater conservation
     call mpas_pool_get_config(domain % configs, 'config_use_precip_scaling', config_use_precip_scaling)
-    if (config_use_precip_scaling) then 
+    if (config_use_precip_scaling) then
       ! independent of space so should be no need to loop over blocks
       block_ptr => domain % blocklist
       call mpas_pool_get_subpool(block_ptr % structs, 'forcing', forcingPool)
       call mpas_pool_get_array(forcingPool, "SFWFScalingFactor", SFWFScalingFactor)
       call seq_infodata_PutData(infodata, precip_fact=SFWFScalingFactor)
-    end if 
+    end if
 
 !-----------------------------------------------------------------------
 !
@@ -1132,9 +1120,9 @@ contains
       real (kind=RKIND), pointer :: &
          runningMeanRemovedIceRunoff ! the area integrated, running mean of removed ice runoff from the ocean
 
-      ! freshwater balance adjustment 
+      ! freshwater balance adjustment
       logical, pointer :: config_use_precip_scaling
-      real (kind=RKIND), pointer :: SFWFScalingFactor ! scaling factor on freshwater fluxes 
+      real (kind=RKIND), pointer :: SFWFScalingFactor ! scaling factor on freshwater fluxes
 
 #ifdef HAVE_MOAB
     integer :: ent_type
@@ -1256,7 +1244,7 @@ contains
 
             if (config_submesoscale_enable) then
                 call mpas_timer_start("submesoscale eddy velocity compute", .false.)
-                call ocn_submesoscale_compute_velocity()
+                call ocn_submesoscale_compute_velocity(forcingPool)
                 call mpas_timer_stop("submesoscale eddy velocity compute")
             end if
             ! Compute normalGMBolusVelocity, relativeSlope and RediDiffVertCoef if respective flags are turned on
@@ -1380,7 +1368,7 @@ contains
             call mpas_log_write('   Validating ocean state')
          endif
 
-        ! update scalling factors for freshwater fluxes 
+        ! update scalling factors for freshwater fluxes
         call ocn_update_scaling_factor(domain, timeLevel=1)
 
          call ocn_validate_state(domain, timeLevel=1)
@@ -1569,9 +1557,15 @@ contains
      deallocate (o2x_om2)
      deallocate (x2o_om2)
 #endif
-    ! deallocate saved frazil ice mass array
+    ! deallocate saved frazil ice mass and energy array
     if (allocated(saved_accumulatedFrazilIceMass)) then
        deallocate(saved_accumulatedFrazilIceMass)
+       if (allocated(saved_accumulatedFrazilIceEnergy)) then
+          deallocate(saved_accumulatedFrazilIceEnergy)
+       end if
+       if (allocated(saved_accumulatedFrazilIceSalinity)) then
+          deallocate(saved_accumulatedFrazilIceSalinity)
+       end if
        saved_frazil_initialized = .false.
        saved_frazil_allocated_size = 0
     end if
@@ -1707,6 +1701,7 @@ contains
     integer, dimension(:), pointer :: landIceMask
 
     real (kind=RKIND), pointer :: sphere_radius
+    real (kind=RKIND) :: areaRadius
 
     r2d = 180.0/pii
 
@@ -1797,9 +1792,16 @@ contains
        call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
 
        call mpas_pool_get_config(meshPool, 'sphere_radius', sphere_radius)
+       ! Convert m^2 to rad^2 with the same radius the coupler uses to
+       ! convert back.  A planar mesh's sphere_radius need not be E3SM's.
+       if (domain % on_a_sphere) then
+          areaRadius = sphere_radius
+       else
+          areaRadius = real(SHR_CONST_REARTH, RKIND)
+       end if
        do i = 1, nCellsSolve
           n = n + 1
-          data(n) = areaCell(i) / (sphere_radius * sphere_radius)
+          data(n) = areaCell(i) / (areaRadius * areaRadius)
        end do
        block_ptr => block_ptr % next
     end do
@@ -1886,6 +1888,7 @@ contains
     integer, dimension(:), pointer :: landIceMask
 
     real (kind=RKIND), pointer :: sphere_radius
+    real (kind=RKIND) :: areaRadius
 
     integer nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
     integer arrsize, ent_type
@@ -1959,9 +1962,16 @@ contains
        call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
 
        call mpas_pool_get_config(meshPool, 'sphere_radius', sphere_radius)
+       ! Convert m^2 to rad^2 with the same radius the coupler uses to
+       ! convert back.  A planar mesh's sphere_radius need not be E3SM's.
+       if (domain % on_a_sphere) then
+          areaRadius = sphere_radius
+       else
+          areaRadius = real(SHR_CONST_REARTH, RKIND)
+       end if
        do i = 1, nCellsSolve
           n = n + 1
-          data(n) = areaCell(i) / (sphere_radius * sphere_radius)
+          data(n) = areaCell(i) / (areaRadius * areaRadius)
        end do
        block_ptr => block_ptr % next
     end do
@@ -2106,7 +2116,6 @@ contains
 
    real (kind=RKIND), pointer :: config_ecosys_atm_co2_constant_value
 
-   real (kind=RKIND), pointer :: config_density0
 
    type (block_type), pointer :: block_ptr
 
@@ -2254,7 +2263,7 @@ contains
 
    real (kind=RKIND) :: riverFactor
 
-   ! freshwater balance adjustment 
+   ! freshwater balance adjustment
    logical, pointer :: config_use_precip_scaling
 
    logical, pointer :: config_glc_ice_shelf_coupling
@@ -2278,7 +2287,6 @@ contains
    call mpas_pool_get_config(domain % configs, 'config_use_ecosysTracers', config_use_ecosysTracers)
    call mpas_pool_get_config(domain % configs, 'config_use_DMSTracers', config_use_DMSTracers)
    call mpas_pool_get_config(domain % configs, 'config_use_MacroMoleculesTracers', config_use_MacroMoleculesTracers)
-   call mpas_pool_get_config(domain % configs, 'config_density0', config_density0)
    call mpas_pool_get_config(domain % configs, 'config_use_ecosysTracers_sea_ice_coupling',  &
                                                 config_use_ecosysTracers_sea_ice_coupling)
    call mpas_pool_get_config(domain % configs, 'config_use_DMSTracers_sea_ice_coupling',  &
@@ -2295,7 +2303,7 @@ contains
    !configuration for freshwater balance constrains
    call mpas_pool_get_config(domain % configs, 'config_use_precip_scaling', config_use_precip_scaling)
    if (config_use_precip_scaling) then
-      !extract scaling factors 
+      !extract scaling factors
       call seq_infodata_GetData(infodata, precip_fact=precFactor)
    end if
 
@@ -2516,14 +2524,14 @@ contains
       do i = 1, nCellsSolve
         n = n + 1
         if ( windStressZonalField % isActive ) then
-           if (config_momentum_use_active_wave) then     
+           if (config_momentum_use_active_wave) then
               windStressZonal(i) = x2o_o(index_x2o_Foxx_taux, n) - (x2o_o(index_x2o_Faww_Tawx, n) - x2o_o(index_x2o_Fwow_Twox, n))
            else
               windStressZonal(i) = x2o_o(index_x2o_Foxx_taux, n)
            endif
         end if
         if ( windStressMeridionalField % isActive ) then
-           if (config_momentum_use_active_wave) then     
+           if (config_momentum_use_active_wave) then
               windStressMeridional(i) = x2o_o(index_x2o_Foxx_tauy, n) - (x2o_o(index_x2o_Faww_Tawy, n) - x2o_o(index_x2o_Fwow_Twoy, n))
            else
               windStressMeridional(i) = x2o_o(index_x2o_Foxx_tauy, n)
@@ -2596,7 +2604,7 @@ contains
         end if
         if ( seaIcePressureField % isActive ) then
            ! Set seaIcePressure to be limited to 5m of pressure
-           seaIcePressure(i) =  min( x2o_o(index_x2o_Si_bpress, n), config_density0 * gravity * 5.0_RKIND )
+           seaIcePressure(i) =  min( x2o_o(index_x2o_Si_bpress, n), rho_sw * gravity * 5.0_RKIND )
         end if
         if ( iceFractionField % isActive ) then
            iceFraction(i) = x2o_o(index_x2o_Si_ifrac, n)
@@ -2729,7 +2737,7 @@ contains
              riverFluxSiO3(i) = riverFluxSiO3(i)*riverFactor/28.085_RKIND
              riverFluxDOC(i)  = riverFluxDOC(i)*riverFactor/12.001_RKIND
              riverFluxDIC(i)  = riverFluxDIC(i)*riverFactor/12.001_RKIND
-             riverFluxFe(i)   = riverFluxFe(i)*riverFactor/55.845_RKIND
+             riverFluxFe(i)   = riverFluxFe(i)*riverFactor/molecular_weight_Fe
 
              riverFluxALK(i)  = riverFluxDIC(i)
            endif
@@ -3575,6 +3583,7 @@ contains
    integer, dimension(:), pointer :: landIceMask
 
    real (kind=RKIND), dimension(:), pointer :: seaIceEnergy, accumulatedFrazilIceMass, frazilSurfacePressure, &
+                                               accumulatedFrazilIceEnergy, accumulatedFrazilIceSalinity, &
                                                avgTotalFreshWaterTemperatureFlux, &
                                                avgCO2_gas_flux, DMSFlux, surfaceUpwardCO2Flux, &
                                                avgOceanSurfaceDIC, &
@@ -3667,6 +3676,10 @@ contains
       if (.not. allocated(saved_accumulatedFrazilIceMass) .or. saved_frazil_allocated_size < total_cells_needed) then
          if (allocated(saved_accumulatedFrazilIceMass)) deallocate(saved_accumulatedFrazilIceMass)
          allocate(saved_accumulatedFrazilIceMass(total_cells_needed))
+         if (allocated(saved_accumulatedFrazilIceEnergy)) deallocate(saved_accumulatedFrazilIceEnergy)
+         allocate(saved_accumulatedFrazilIceEnergy(total_cells_needed))
+         if (allocated(saved_accumulatedFrazilIceSalinity)) deallocate(saved_accumulatedFrazilIceSalinity)
+         allocate(saved_accumulatedFrazilIceSalinity(total_cells_needed))
          saved_frazil_allocated_size = total_cells_needed
          saved_frazil_initialized = .true.
       end if
@@ -3703,6 +3716,8 @@ contains
         call mpas_pool_get_array(forcingPool, 'seaIceEnergy', seaIceEnergy)
         call mpas_pool_get_array(forcingPool, 'frazilSurfacePressure', frazilSurfacePressure)
         call mpas_pool_get_array(statePool, 'accumulatedFrazilIceMass', accumulatedFrazilIceMass, 1)
+        call mpas_pool_get_array(statePool, 'accumulatedFrazilIceEnergy', accumulatedFrazilIceEnergy, 1)
+        call mpas_pool_get_array(statePool, 'accumulatedFrazilIceSalinity', accumulatedFrazilIceSalinity, 1)
      end if
 
      ! Cryo fields
@@ -3792,6 +3807,8 @@ contains
           ! Save accumulatedFrazilIceMass value before it is used and reset
           if (saved_frazil_initialized .and. n <= saved_frazil_allocated_size) then
              saved_accumulatedFrazilIceMass(n) = accumulatedFrazilIceMass(i)
+             saved_accumulatedFrazilIceEnergy(n) = accumulatedFrazilIceEnergy(i)
+             saved_accumulatedFrazilIceSalinity(n) = accumulatedFrazilIceSalinity(i)
           end if
 
           ! negative when frazil ice can be melted
@@ -3802,36 +3819,41 @@ contains
              end if
           end if
 
-          if ( keepFrazil ) then
+          o2x_o(index_o2x_Fioo_q, n)  = 0.0_RKIND
+          o2x_o(index_o2x_Fioo_frazilh, n)  = 0.0_RKIND
+          if ( keepFrazil) then
 
-             ! Calculate energy associated with frazil mass transfer to sea ice if frazil has accumulated
              if ( accumulatedFrazilIceMass(i) > 0.0_RKIND ) then
 
-              seaIceEnergy(i) = accumulatedFrazilIceMass(i) * config_frazil_heat_of_fusion
+                ! Calculate energy associated with frazil mass transfer to sea ice if frazil has accumulated
 
-             ! Otherwise calculate the melt potential where avgTracersSurfaceValue represents only the
-             ! top layer of the ocean
+                seaIceEnergy(i) = accumulatedFrazilIceEnergy(i)
+                o2x_o(index_o2x_Fioo_frazilh, n) = seaIceEnergy(i)/ocn_cpl_dt
+
+                ! Otherwise calculate the melt potential where avgTracersSurfaceValue represents only the
+                ! top layer of the ocean
              else
 
-              surfaceFreezingTemp = ocn_freezing_temperature(salinity=avgTracersSurfaceValue(index_salinitySurfaceValue, i), &
-                 pressure=0.0_RKIND,  inLandIceCavity=.false.)
+                surfaceFreezingTemp = ocn_freezing_temperature(salinity=avgTracersSurfaceValue(index_salinitySurfaceValue, i), &
+                   pressure=0.0_RKIND,  inLandIceCavity=.false.)
 
-              seaIceEnergy(i) = min(rho_sw*cp_sw*layerThickness(1, i)*( surfaceFreezingTemp + T0_Kelvin &
+                seaIceEnergy(i) = min(rho_sw*cp_sw*layerThickness(1, i)*( surfaceFreezingTemp + T0_Kelvin &
                               - avgTracersSurfaceValue(index_temperatureSurfaceValue, i) ), 0.0_RKIND )
 
-             end if
+                o2x_o(index_o2x_Fioo_q, n)  = seaIceEnergy(i) / ocn_cpl_dt
+             endif
 
-             o2x_o(index_o2x_Fioo_q, n)  = seaIceEnergy(i) / ocn_cpl_dt
-             o2x_o(index_o2x_Fioo_frazil, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
+             o2x_o(index_o2x_Fioo_frazilm, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
+             o2x_o(index_o2x_Fioo_frazils, n) = accumulatedFrazilIceSalinity(i) / ocn_cpl_dt
 
           else
 
-             o2x_o(index_o2x_Fioo_q, n)  = 0.0_RKIND
-             o2x_o(index_o2x_Fioo_frazil, n) = 0.0_RKIND
+             o2x_o(index_o2x_Fioo_frazilm, n) = 0.0_RKIND
+             o2x_o(index_o2x_Fioo_frazils, n) = 0.0_RKIND
              if (trim(config_land_ice_flux_mode) == 'active' .or. trim(config_land_ice_flux_mode) == 'data') then
                 ! only with flds_polar, as above
                 if (index_o2x_Foxo_q_li > 0) &
-                   o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceMass(i) * config_frazil_heat_of_fusion / ocn_cpl_dt
+                   o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceEnergy(i) / ocn_cpl_dt
                 if (index_o2x_Foxo_frazil_li > 0) &
                    o2x_o(index_o2x_Foxo_frazil_li, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
              endif
@@ -3841,6 +3863,8 @@ contains
           ! Reset SeaIce Energy and Accumulated Frazil Ice
           seaIceEnergy(i) = 0.0_RKIND
           accumulatedFrazilIceMass(i) = 0.0_RKIND
+          accumulatedFrazilIceEnergy(i) = 0.0_RKIND
+          accumulatedFrazilIceSalinity(i) = 0.0_RKIND
           frazilSurfacePressure(i) = 0.0_RKIND
        end if
 

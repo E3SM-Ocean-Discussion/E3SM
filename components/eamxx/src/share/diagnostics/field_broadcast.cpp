@@ -1,5 +1,7 @@
 #include "share/diagnostics/field_broadcast.hpp"
 
+#include "share/util/eamxx_universal_constants.hpp"
+
 namespace scream {
 
 FieldBroadcast::
@@ -37,25 +39,24 @@ void FieldBroadcast::initialize_impl ()
   // NOTE: most diags ASSUME `get_view` works, but for a broadcasted field it does NOT work.
   //       Hence, we must deep_copy at run time. If we ever make other diags check whether
   //       get_view or get_strided_view can be used (or if we switch to ALWAYS strided view)
-  //       we can change m_diagnostic_output to be the same as m_broadcasted
+  //       we can change get() to be the same as m_broadcasted
   FieldIdentifier d_fid(m_name + "_broadcast_to_" + m_tgt_name, tl, fid.get_units(),
                         fid.get_grid_name(), fid.data_type());
-  m_diagnostic_output = Field(d_fid,true);
+  add_output(d_fid);
   if (f.has_valid_mask()) {
-    m_diagnostic_output.create_valid_mask();
-    m_diagnostic_output.get_header().set_may_be_filled(true);
+    get().create_valid_mask();
   }
 }
 
 void FieldBroadcast::compute_impl ()
 {
-  // See comment above: remove when m_diagnostic_output aliases m_broadcasted
+  // See comment above: remove when get() aliases m_broadcasted
   if (m_broadcasted.has_valid_mask()) {
     const auto& mask = m_broadcasted.get_valid_mask();
-    m_diagnostic_output.get_valid_mask().deep_copy(mask);
-    m_diagnostic_output.deep_copy(m_broadcasted,mask);
+    get().get_valid_mask().deep_copy(mask);
+    get().deep_copy(m_broadcasted,mask);
   } else {
-    m_diagnostic_output.deep_copy(m_broadcasted);
+    get().deep_copy(m_broadcasted);
   }
 }
 

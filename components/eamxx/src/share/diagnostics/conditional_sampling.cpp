@@ -107,7 +107,7 @@ ConditionalSampling(const ekat::Comm &comm, const ekat::ParameterList &params,
   auto rhs_as_int    = str2int(m_condition_rhs);
 
   EKAT_REQUIRE_MSG (not m_lhs_is_lev or (rhs_as_int.second and rhs_as_int.first>=0),
-      "Error! Conditional sampling of the form X_where_lev_CMP_Z requires Z to be a positive integer.\n"
+      "Error! Conditional sampling of the form X.where(lev CMP Z) requires Z to be a non-negative integer.\n"
       " - X  : " + m_input_f + "\n"
       " - CMP: " + cmp + "\n"
       " - Z  : " + m_condition_rhs + "\n");
@@ -153,29 +153,43 @@ void ConditionalSampling::initialize_impl()
 {
   if (m_diag_is_mask) {
     if (m_lhs_is_lev) {
-      m_diagnostic_output = m_lev_mask.alias(m_diag_name);
+      add_output(m_lev_mask.alias(m_diag_name));
     } else {
       auto dfid = m_fields_in.at(m_condition_lhs).get_header().get_identifier().clone(m_diag_name);
       dfid.reset_dtype(DataType::IntType).reset_units(ekat::units::none);
-      m_diagnostic_output = Field(dfid,true);
+      add_output(dfid);
     }
   } else {
-    m_diagnostic_output = m_fields_in.at(m_input_f).clone(m_diag_name);
-    m_diagnostic_output.create_valid_mask();
+    add_output(m_fields_in.at(m_input_f).clone(m_diag_name));
+    get().create_valid_mask();
+  }
+
+  // Comparing two fields requires same units, unless either never declared them
+  if (m_rhs_is_field and not m_lhs_is_lev) {
+    using ekat::units::Units;
+    const auto& lhs_units = m_fields_in.at(m_condition_lhs).get_header().get_identifier().get_units();
+    const auto& rhs_units = m_fields_in.at(m_condition_rhs).get_header().get_identifier().get_units();
+    EKAT_REQUIRE_MSG (lhs_units==Units::invalid() or rhs_units==Units::invalid() or lhs_units==rhs_units,
+        "Error! Conditional sampling compares two fields with different units.\n"
+        " - lhs name : " + m_condition_lhs + "\n"
+        " - rhs name : " + m_condition_rhs + "\n"
+        " - lhs units: " + lhs_units.get_si_string() + "\n"
+        " - rhs units: " + rhs_units.get_si_string() + "\n");
   }
 
   // If lhs is "lev" but diag is not "mask", we can still precompute the diag mask by
   // broadcasting m_lev_mask
   if (m_lhs_is_lev and not m_diag_is_mask) {
-    auto mask = m_diagnostic_output.get_valid_mask();
-    mask.deep_copy(m_lev_mask.broadcast_like(mask));
+    auto mask = get().get_valid_mask();
+    m_lev_mask_bcast = m_lev_mask.broadcast_like(mask);
+    mask.deep_copy(m_lev_mask_bcast);
   }
 }
 
 void ConditionalSampling::compute_impl()
 {
   // Compute the mask (unless lhs is "lev", in which case we already did)
-  auto& mask = m_diag_is_mask ? m_diagnostic_output : m_diagnostic_output.get_valid_mask();
+  auto mask = m_diag_is_mask ? get() : get().get_valid_mask();
   if (not m_lhs_is_lev) {
     const auto& lhs = m_fields_in.at(m_condition_lhs);
     if (m_rhs_is_field) {
@@ -192,9 +206,15 @@ void ConditionalSampling::compute_impl()
 
   if (not m_diag_is_mask) {
     const auto& f = m_fields_in.at(m_input_f);
-    m_diagnostic_output.deep_copy(f,mask);
-    constexpr auto fv = constants::fill_value<Real>;
-    m_diagnostic_output.deep_copy(fv,mask,true);
+    // Intersect with the input's own mask, so chained where(..) calls are a conjunction
+    if (f.has_valid_mask()) {
+      if (m_lhs_is_lev) {
+        // The lev mask is only computed at init: restore it before scaling in place
+        mask.deep_copy(m_lev_mask_bcast);
+      }
+      mask.scale(f.get_valid_mask());
+    }
+    get().deep_copy(f,mask);
   }
 }
 

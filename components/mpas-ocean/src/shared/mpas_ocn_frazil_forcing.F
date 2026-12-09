@@ -22,6 +22,7 @@ module ocn_frazil_forcing
    use mpas_kind_types
    use mpas_constants
    use mpas_derived_types
+   use mpas_log, only : mpas_log_write
    use mpas_pool_routines
    use mpas_timekeeping
    use mpas_timer
@@ -62,7 +63,7 @@ module ocn_frazil_forcing
 
    logical :: frazilFormationOn
    integer :: usePorosity   ! 1 when computing internal frazil salinity using porosity
-                            ! 0 when using config_frazil_sea_ice_reference_salinity
+                            ! 0 when using ice_ref_salinity
 !***********************************************************************
 
 contains
@@ -465,14 +466,19 @@ contains
       real (kind=RKIND) :: newFrazilIceThickness, newThicknessWeightedSaltContent
       real (kind=RKIND) :: sumNewFrazilIceThickness, sumNewThicknessWeightedSaltContent
       real (kind=RKIND) :: meltedFrazilIceThickness, meltedThicknessWeightedSaltContent
+      real (kind=RKIND) :: sumNewFrazilEnergy, newFrazilEnergy, meltedFrazilEnergy
       real (kind=RKIND) :: oceanFreezingTemperature, frazilSalinity
 
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceMassNew
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceMassOld
+      real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceEnergyNew
+      real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceEnergyOld
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceSalinityNew
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedFrazilIceSalinityOld
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedLandIceFrazilMassNew
       real (kind=RKIND), pointer, dimension(:)     :: accumulatedLandIceFrazilMassOld
+      real (kind=RKIND), pointer, dimension(:)     :: accumulatedLandIceFrazilEnergyNew
+      real (kind=RKIND), pointer, dimension(:)     :: accumulatedLandIceFrazilEnergyOld
       real (kind=RKIND), pointer, dimension(:)     :: frazilIceFreshwaterFlux
       real (kind=RKIND), pointer, dimension(:)     :: ssh
       real (kind=RKIND), pointer, dimension(:,:)   :: layerThickness
@@ -490,6 +496,7 @@ contains
       real (kind=RKIND) :: potential  ! scalar holding freezing/melt potential
       real (kind=RKIND) :: freezingEnergy  ! energy available for freezing, positive definite
       real (kind=RKIND) :: meltingEnergy ! energy available for melting, positive definite
+      real (kind=RKIND) :: meltedFraction ! fraction of frazil melted in a layer
 
       ! if frazil is not enabled, return
       if(.not. frazilFormationOn) return
@@ -517,11 +524,15 @@ contains
       ! note: state information is used to produce tendencies, so always grab "new" time level
       call mpas_pool_get_array(statePool, 'layerThickness', layerThickness, 1)
       call mpas_pool_get_array(statePool, 'accumulatedFrazilIceMass', accumulatedFrazilIceMassNew, 2)
+      call mpas_pool_get_array(statePool, 'accumulatedFrazilIceEnergy', accumulatedFrazilIceEnergyNew, 2)
+      call mpas_pool_get_array(statePool, 'accumulatedFrazilIceEnergy', accumulatedFrazilIceEnergyOld, 1)
       call mpas_pool_get_array(statePool, 'accumulatedFrazilIceMass', accumulatedFrazilIceMassOld, 1)
       call mpas_pool_get_array(statePool, 'accumulatedFrazilIceSalinity', accumulatedFrazilIceSalinityNew, 2)
       call mpas_pool_get_array(statePool, 'accumulatedFrazilIceSalinity', accumulatedFrazilIceSalinityOld, 1)
       call mpas_pool_get_array(statePool, 'accumulatedLandIceFrazilMass', accumulatedLandIceFrazilMassNew, 2)
       call mpas_pool_get_array(statePool, 'accumulatedLandIceFrazilMass', accumulatedLandIceFrazilMassOld, 1)
+      call mpas_pool_get_array(statePool, 'accumulatedLandIceFrazilEnergy', accumulatedLandIceFrazilEnergyNew, 2)
+      call mpas_pool_get_array(statePool, 'accumulatedLandIceFrazilEnergy', accumulatedLandIceFrazilEnergyOld, 1)
       call mpas_pool_get_array(statePool, 'ssh', ssh, 1)
       call mpas_pool_get_array(tracersPool, 'activeTracers', activeTracers, 1)
       call mpas_pool_get_array(forcingPool, 'frazilTemperatureTendency', frazilTemperatureTendency)
@@ -568,7 +579,9 @@ contains
       !$omp         sumNewThicknessWeightedSaltContent, oceanFreezingTemperature, potential, &
       !$omp         freezingEnergy, meltingEnergy, frazilSalinity, newFrazilIceThickness, &
       !$omp         newThicknessWeightedSaltContent, meltedFrazilIceThickness, &
-      !$omp         meltedThicknessWeightedSaltContent)
+      !$omp         meltedThicknessWeightedSaltContent, newFrazilEnergy, meltedFrazilEnergy, &
+      !$omp         sumNewFrazilEnergy, meltedFraction)
+
       do iCell=1,nCells
 
         underLandIce = .false.
@@ -632,6 +645,7 @@ contains
         ! initialize the sum of new frazil ice created
         sumNewFrazilIceThickness = 0.0_RKIND
         sumNewThicknessWeightedSaltContent = 0.0_RKIND
+        sumNewFrazilEnergy = 0.0_RKIND
 
         ! loop from maximum depth of frazil creation to surface
         do k = kBottomFrazil, minLevelCell(iCell), -1
@@ -641,7 +655,7 @@ contains
                                                               pressure=pressure(k,iCell), &
                                                               inLandIceCavity=underLandIce)
 
-          potential = layerThickness(k,iCell) * config_specific_heat_sea_water &
+          potential = layerThickness(k,iCell) * cp_sw &
                     * rho_sw * (activeTracers(indexTemperature,k,iCell) - oceanFreezingTemperature)
 
           freezingEnergy = max(0.0_RKIND, -potential)
@@ -654,37 +668,44 @@ contains
               frazilSalinity = usePorosity * config_frazil_ice_porosity * activeTracers(indexSalinity, k, iCell)
             else
               frazilSalinity = usePorosity * config_frazil_ice_porosity * activeTracers(indexSalinity, k, iCell) &
-                 + config_frazil_sea_ice_reference_salinity * (1 - usePorosity)
+                 + ice_ref_salinity * (1 - usePorosity)
             end if
             frazilSalinity = min( frazilSalinity, activeTracers(indexSalinity, k, iCell) )
 
             ! new frazil ice formation measured in meters
-            newFrazilIceThickness = freezingEnergy / (config_frazil_heat_of_fusion * config_frazil_ice_density)
-
+            newFrazilIceThickness = freezingEnergy / (latent_heat_fusion_mks * rho_fw)
             ! limit the frazil formed appropriately
             newFrazilIceThickness = min(newFrazilIceThickness, layerThickness(k,iCell) * config_frazil_fractional_thickness_limit)
 
             ! Determine new salt in frazil
-            newThicknessWeightedSaltContent = newFrazilIceThickness * frazilSalinity
+            newThicknessWeightedSaltContent = newFrazilIceThickness * frazilSalinity &
+               * rho_fw * ppt_to_salt
+
+            ! Determine new energy in frazil = latent + sensible heat
+            if (config_include_sensible_heat_frazil) then
+               newFrazilEnergy = newFrazilIceThickness * rho_fw * &
+                  latent_heat_fusion_mks - rho_sw * cp_sw * &
+                  oceanFreezingTemperature * newFrazilIceThickness * rho_fw/density(k,iCell)
+            else
+               newFrazilEnergy = newFrazilIceThickness * rho_fw * latent_heat_fusion_mks
+            end if
 
             ! compute tendency to thickness, temperature and salinity
             ! layerTendency is scaled so that mass of ice created == mass of ocean water removed
 
             ! layer thickness decreased due to creation of frazil
             ! note: -- this has to be density (not rho_sw) to keep buoyancy equal
-            frazilLayerThicknessTendency(k,iCell) = - newFrazilIceThickness * config_frazil_ice_density / density(k,iCell) / dt
-
+            frazilLayerThicknessTendency(k,iCell) = - newFrazilIceThickness * rho_fw / density(k,iCell) / dt
             ! salt is extracted with the frazil
             frazilSalinityTendency(k,iCell) = - newThicknessWeightedSaltContent / dt
 
             ! ocean fluid temperature is warmed due to creation of frazil
-            frazilTemperatureTendency(k,iCell) =  + ( newFrazilIceThickness * config_frazil_heat_of_fusion &
-                                               * config_frazil_ice_density ) / (config_specific_heat_sea_water * rho_sw) / dt
+            frazilTemperatureTendency(k,iCell) =  newFrazilEnergy / cp_sw / rho_sw / dt
 
             ! keep track of sum of frazil ice
             sumNewFrazilIceThickness = sumNewFrazilIceThickness + newFrazilIceThickness
             sumNewThicknessWeightedSaltContent = sumNewThicknessWeightedSaltContent + newThicknessWeightedSaltContent
-
+            sumNewFrazilEnergy = sumNewFrazilEnergy + newFrazilEnergy
           else
             ! ocean water is warm enough to melt frazil
 
@@ -692,7 +713,7 @@ contains
             if (sumNewFrazilIceThickness > 0.0_RKIND) then
 
               ! Frazil melting
-              meltedFrazilIceThickness = meltingEnergy / (config_frazil_heat_of_fusion * config_frazil_ice_density)
+              meltedFrazilIceThickness = meltingEnergy / (latent_heat_fusion_mks * rho_fw)
 
               ! limit melting by what there is to melt
               meltedFrazilIceThickness = min(meltedFrazilIceThickness, sumNewFrazilIceThickness)
@@ -701,33 +722,32 @@ contains
               meltedFrazilIceThickness = min(meltedFrazilIceThickness, layerThickness(k,iCell) &
                                        * config_frazil_fractional_thickness_limit)
 
+              ! track fraction of total frazil melted
+              meltedFraction = max(0.0_RKIND,min(1.0_RKIND,meltedFrazilIceThickness/sumNewFrazilIceThickness))
+
               ! assign some salt to the melted ice
-              meltedThicknessWeightedSaltContent = meltedFrazilIceThickness &
-                                                 * ( sumNewThicknessWeightedSaltContent / sumNewFrazilIceThickness )
+              meltedThicknessWeightedSaltContent = meltedFraction * sumNewThicknessWeightedSaltContent
+
+              ! assign energy to the melted ice
+              meltedFrazilEnergy = meltedFraction * sumNewFrazilEnergy
 
               ! compute tendency to thickness, temperature and salinity
 
               ! layer thickness increases due to melting of frazil
               ! note -- scaling by local ocean density to mimimize surface pressure forcing errors
-              frazilLayerThicknessTendency(k,iCell) = + meltedFrazilIceThickness * config_frazil_ice_density &
+              frazilLayerThicknessTendency(k,iCell) = + meltedFrazilIceThickness * rho_fw &
                                                     / density(k,iCell) / dt
 
               ! salt is released into ocean with the melting frazil
               frazilSalinityTendency(k,iCell) = + meltedThicknessWeightedSaltContent/ dt
 
-              ! ocean fluid temperature is cooled due to melting of frazil
-              frazilTemperatureTendency(k,iCell) = - ( meltedFrazilIceThickness * config_frazil_heat_of_fusion &
-                                                 * config_frazil_ice_density ) / (config_specific_heat_sea_water * rho_sw) &
-                                                 / dt
-
-              ! ocean fluid temperature is modified due to mixing of existing water with meltwater at the freezing point
-              frazilTemperatureTendency(k,iCell) = frazilTemperatureTendency(k,iCell) + &
-                   meltedFrazilIceThickness * oceanFreezingTemperature / dt
+              frazilTemperatureTendency(k,iCell) = - meltedFrazilEnergy / (rho_sw * cp_sw) / dt
 
               ! keep track of new frazil ice
               sumNewThicknessWeightedSaltContent = max(0.0_RKIND,sumNewThicknessWeightedSaltContent - meltedThicknessWeightedSaltContent)
               sumNewFrazilIceThickness = max(0.0_RKIND,sumNewFrazilIceThickness - meltedFrazilIceThickness)
 
+              sumNewFrazilEnergy = max(0.0_RKIND,sumNewFrazilEnergy - meltedFrazilEnergy)
             endif  ! if (sumNewFrazilIceThickness > 0.0_RKIND)
 
           endif  ! if (freezingEnergy < 0)
@@ -738,28 +758,35 @@ contains
         ! note: the coupler resets only the current time level of accumulatedFrazilIceMass to zero after
         ! sending it; the new time level is set from the current one before this loop
         accumulatedFrazilIceMassNew(iCell) = accumulatedFrazilIceMassOld(iCell) + sumNewFrazilIceThickness &
-           * config_frazil_ice_density
+           * rho_fw
 
-        accumulatedFrazilIceSalinityNew(iCell) = accumulatedFrazilIceSalinityOld(iCell) + &
-           (1-usePorosity) * sumNewThicknessWeightedSaltContent
+        !frazilIceEnergy > 0
+        accumulatedFrazilIceEnergyNew(iCell) = accumulatedFrazilIceEnergyOld(iCell) + sumNewFrazilEnergy
+
+        accumulatedFrazilIceSalinityNew(iCell) = accumulatedFrazilIceSalinityOld(iCell) +  sumNewThicknessWeightedSaltContent
 
         !NJ: Assume frazil salinity is the coupling salinity
         if ( underLandIce ) then
            ! frazilIceFreshwaterFlux forms part of the landIceFreshwaterFluxTotal computed in surface land ice fluxes
-           frazilIceFreshwaterFlux(iCell) = - (sumNewFrazilIceThickness * config_frazil_ice_density) / dt
+           frazilIceFreshwaterFlux(iCell) = - (sumNewFrazilIceThickness * rho_fw) / dt
            ! accumulate frazil formed under land ice in case we're not coupling and we need to keep track of it
            ! for freshwater budgets
            accumulatedLandIceFrazilMassNew(iCell) = accumulatedLandIceFrazilMassOld(iCell) &
-                                                  + sumNewFrazilIceThickness * config_frazil_ice_density
+                                                  + sumNewFrazilIceThickness * rho_fw
+           accumulatedLandIceFrazilEnergyNew(iCell) = accumulatedLandIceFrazilEnergyOld(iCell) &
+                                                  + sumNewFrazilEnergy
            ! There is no accumulatedLandIceFrazilSalinity because it is always 0
            frazilSalinity = 0.0_RKIND
         else
-           frazilSalinity = config_frazil_sea_ice_reference_salinity
+           frazilSalinity = ice_ref_salinity
         end if
 
-        !Determine salt expelled in the upper layer to arrive at the assumed frazil salt for coupling
-        if (sumNewFrazilIceThickness > 0.0_RKIND .and. usePorosity .ge. 1) then
-           newThicknessWeightedSaltContent = sumNewFrazilIceThickness * frazilSalinity
+        !Determine salt expelled in the upper layer if using fixed frazil salinity sea ice coupling,
+        !or always under land ice, where frazil salinity is assumed to be 0
+        if (sumNewFrazilIceThickness > 0.0_RKIND .and. usePorosity .ge. 1 .and. &
+            (config_expel_excess_frazil_salt .or. underLandIce)) then
+           newThicknessWeightedSaltContent = sumNewFrazilIceThickness * frazilSalinity &
+              * rho_fw * ppt_to_salt
            if (newThicknessWeightedSaltContent > sumNewThicknessWeightedSaltContent) then
             !Warning: salt conservation error. Track with lowSalinityFrazilIce
             lowSalinityFrazilIce(iCell) = newThicknessWeightedSaltContent - sumNewThicknessWeightedSaltContent
@@ -1025,7 +1052,7 @@ contains
                                                               pressure=pressure(k,iCell), &
                                                               inLandIceCavity=underLandIce)
 
-          potential = layerThickness(k,iCell) * config_specific_heat_sea_water &
+          potential = layerThickness(k,iCell) * cp_sw &
                     * rho_sw * (activeTracers(indexTemperature,k,iCell) - oceanFreezingTemperature)
 
           freezingEnergy = max(0.0_RKIND, -potential)
@@ -1034,7 +1061,7 @@ contains
           if (freezingEnergy > 0) then
 
              ! new frazil ice formation measured in meters
-             newFrazilIceThickness = freezingEnergy / (config_frazil_heat_of_fusion * config_frazil_ice_density)
+             newFrazilIceThickness = freezingEnergy / (latent_heat_fusion_mks * rho_fw)
 
              ! limit the frazil formed appropriately
              newFrazilIceThickness = min(newFrazilIceThickness, layerThickness(k,iCell) * config_frazil_fractional_thickness_limit)
@@ -1062,7 +1089,7 @@ contains
             if (sumNewFrazilIceThickness > 0.0_RKIND) then
 
                ! Frazil melting
-               meltedFrazilIceThickness = meltingEnergy / (config_frazil_heat_of_fusion * config_frazil_ice_density)
+               meltedFrazilIceThickness = meltingEnergy / (latent_heat_fusion_mks * rho_fw)
 
                ! limit melting by what there is to melt
                meltedFrazilIceThickness = min(meltedFrazilIceThickness, sumNewFrazilIceThickness)
@@ -1128,6 +1155,14 @@ contains
       integer, intent(out) :: err !< Output: error flag
 
       err = 0
+
+      if (config_use_frazil_ice_porosity .and. &
+          trim(config_land_ice_flux_mode) /= 'off' .and. &
+          trim(config_land_ice_flux_mode) /= 'pressure_only') then
+         call mpas_log_write('config_use_frazil_ice_porosity cannot be enabled with ' // &
+                             'config_land_ice_flux_mode = ' // trim(config_land_ice_flux_mode), &
+                             MPAS_LOG_CRIT)
+      end if
 
       frazilFormationOn = .false.
 

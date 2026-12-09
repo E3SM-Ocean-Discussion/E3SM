@@ -399,6 +399,14 @@ Valid values: any positive real
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_Leith_dx" type="real"
+	category="hmix_Leith" group="hmix_Leith">
+Characteristic length scale, usually the smallest dx in the mesh
+
+Valid values: any positive real
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_Leith_visc2_max" type="real"
 	category="hmix_Leith" group="hmix_Leith">
 Upper bound on the allowable value of Leith-computed viscosity
@@ -562,6 +570,22 @@ Default: Defined in namelist_defaults.xml
 maximum grid scale to scale up buoyancy gradient
 
 Valid values: around 1 degree
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_submesoscale_ice_aware" type="logical"
+	category="submesoscale_eddy_parameterization" group="submesoscale_eddy_parameterization">
+flag to enable the ice-aware MLE for submesoscale eddies
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_submesoscale_ice_aware_crit_conc" type="real"
+	category="submesoscale_eddy_parameterization" group="submesoscale_eddy_parameterization">
+Critical sea-ice concentration (fraction) for the ice-aware MLE. Where the sea-ice concentration averaged to an edge is at or below this value, the MLE efficiency decreases smoothly as concentration increases. Above this value, the efficiency is held at its fully ice-covered value of about 0.26.
+
+Valid values: between 0 and 1
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1879,27 +1903,11 @@ Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
-<entry id="config_frazil_heat_of_fusion" type="real"
-	category="frazil_ice" group="frazil_ice">
-Energy per kilogram released when sea water freezes. NOTE: test and make consistent with E3SM.
-
-Valid values: Any positive real number.
-Default: Defined in namelist_defaults.xml
-</entry>
-
 <entry id="config_use_frazil_ice_porosity" type="logical"
 	category="frazil_ice" group="frazil_ice">
 If true, use an internal porosity to set internal frazil salinity and that of specified passive tracers.
 
 Valid values: .true. or .false.
-Default: Defined in namelist_defaults.xml
-</entry>
-
-<entry id="config_frazil_ice_density" type="real"
-	category="frazil_ice" group="frazil_ice">
-Assumed density of frazil. NOTE: test and make consistent with E3SM.
-
-Valid values: Any positive real number.
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1919,25 +1927,25 @@ Valid values: Any positive real number between 0 and 1.
 Default: Defined in namelist_defaults.xml
 </entry>
 
-<entry id="config_specific_heat_sea_water" type="real"
+<entry id="config_include_sensible_heat_frazil" type="logical"
 	category="frazil_ice" group="frazil_ice">
-Energy per kilogram per C needed to raise ocean temperature 1 C. NOTE: test and make consistent with E3SM.
+Include both sensible and latent heat in the frazil energy. Otherwise, include only latent heat.
 
-Valid values: Any positive real number.
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_expel_excess_frazil_salt" type="logical"
+	category="frazil_ice" group="frazil_ice">
+If true, release frazil salt in the upper ocean layer in excess of the fixed salinity coupling assumption. False if using variable sea ice salinity coupling. Under land ice, frazil salt is always released, regardless of this setting.
+
+Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
 <entry id="config_frazil_maximum_depth" type="real"
 	category="frazil_ice" group="frazil_ice">
 maximum depth for the formation of frazil
-
-Valid values: Any positive real number.
-Default: Defined in namelist_defaults.xml
-</entry>
-
-<entry id="config_frazil_sea_ice_reference_salinity" type="real"
-	category="frazil_ice" group="frazil_ice">
-assumed salinity of frazil ice in the open ocean. Land ice frazil salinity is always 0.
 
 Valid values: Any positive real number.
 Default: Defined in namelist_defaults.xml
@@ -1966,7 +1974,7 @@ Default: Defined in namelist_defaults.xml
 	category="land_ice" group="land_ice">
 If .true. then applies landIcePressure field
 
-Valid values: .true. or .false.
+Valid values: .true. and .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1978,20 +1986,12 @@ Valid values: 'data', 'pressure-dependent'
 Default: Defined in namelist_defaults.xml
 </entry>
 
-<entry id="config_land_ice_rho_ocean" type="real"
-	category="land_ice" group="land_ice">
-ocean density used to calculate landIceDraft at floatation (assumed constant and uniform). Should be consistent with MALI's config_ocean_density when used to determine grounding line location.
-
-Valid values: Any positive real number
-Default: Defined in namelist_defaults.xml
-</entry>
-
 
 <!-- land_ice_fluxes -->
 
 <entry id="config_land_ice_flux_mode" type="char*1024"
 	category="land_ice_fluxes" group="land_ice_fluxes">
-Selects the mode in which land-ice fluxes are computed.
+Selects the mode in which land-ice fluxes are computed. 'active' means that MPAS-Ocean will use the approach specified in 'config_land_ice_flux_formulation'.
 
 Valid values: 'off', 'data', 'active'
 Default: Defined in namelist_defaults.xml
@@ -2034,14 +2034,6 @@ Default: Defined in namelist_defaults.xml
 The for horizontal neighbors used to horizontally smooth boundary layer T and S.
 
 Valid values: Most likely a value between 0 (no smoothing) and 1 (neighbors get same weight as this cell).
-Default: Defined in namelist_defaults.xml
-</entry>
-
-<entry id="config_land_ice_flux_rho_ice" type="real"
-	category="land_ice_fluxes" group="land_ice_fluxes">
-The density of land ice.
-
-Valid values: Any positive real number
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -2489,17 +2481,6 @@ Default: Defined in namelist_defaults.xml
 The amount of pressure overburden allowed in grounded regions. If ice must float at level of critical thickness, set equal to -1 * critical thickness
 
 Valid values: Any real
-Default: Defined in namelist_defaults.xml
-</entry>
-
-
-<!-- ocean_constants -->
-
-<entry id="config_density0" type="real"
-	category="ocean_constants" group="ocean_constants">
-Density used as a coefficient of the pressure gradient terms, $\rho_0$. This is a constant due to the Boussinesq approximation.
-
-Valid values: any positive real, but typically 1000-1035
 Default: Defined in namelist_defaults.xml
 </entry>
 
