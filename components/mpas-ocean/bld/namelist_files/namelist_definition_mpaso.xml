@@ -2436,6 +2436,38 @@ Valid values: Any positive real
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_use_thin_film_viscosity" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, raise the vertical viscosity in thin water columns to at least config_thin_film_viscosity_constant, ramped by the column's mean layer thickness between config_thin_film_viscosity_hmin and config_thin_film_viscosity_hmax.  On by default; applies only with config_use_wetting_drying, and then requires config_use_cvmix.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_thin_film_viscosity_constant" type="real"
+	category="wetting_drying" group="wetting_drying">
+Vertical viscosity in the thin film: the full value, applied where a column's mean layer thickness is at or below config_thin_film_viscosity_hmin.
+
+Valid values: Any positive real
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_thin_film_viscosity_hmin" type="real"
+	category="wetting_drying" group="wetting_drying">
+Mean layer thickness of a column at or below which the thin-film viscosity takes its full value.  Recommended value equal to config_drying_min_cell_height.
+
+Valid values: Any positive real
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_thin_film_viscosity_hmax" type="real"
+	category="wetting_drying" group="wetting_drying">
+Mean layer thickness of a column at or above which there is no thin-film viscosity; it falls linearly to zero between config_thin_film_viscosity_hmin and this value.
+
+Valid values: Any real greater than config_thin_film_viscosity_hmin
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_verify_not_dry" type="logical"
 	category="wetting_drying" group="wetting_drying">
 If true, verify that cells are at least config_min_cell_height thick.
