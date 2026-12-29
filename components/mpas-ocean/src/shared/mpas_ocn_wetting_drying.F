@@ -1070,6 +1070,7 @@ contains
       integer :: i, iEdge
 
       real (kind=RKIND) :: hCrit, hRampMin, uIn
+      logical :: leavesAtRest ! at rest, with the barotropic flow leaving
 
       hCrit = config_drying_min_cell_height
 
@@ -1080,12 +1081,18 @@ contains
          do i = 1, nEdgesOnCell(iCell)
             iEdge = edgesOnCell(i, iCell)
             if (k <= maxLevelEdgeBot(iEdge) .and. k >= minLevelEdgeTop(iEdge)) then
-               ! in split-explicit, only outflow closes the edge: a layer at
-               ! rest stays open, so an edge closed in the step before can
-               ! reopen.  RK4, which passes no barotropic velocity, also
-               ! closes edges without flow.
+               ! In split-explicit, a layer at rest closes where the
+               ! barotropic flow leaves the cell and stays open otherwise,
+               ! so an edge closed in the step or iteration before can
+               ! reopen to let water in.  RK4, which passes no barotropic
+               ! velocity, closes all edges without flow.
                uIn = normalVelocity(k, iEdge) * edgeSignOnCell(i, iCell)
-               if ( uIn < 0.0_RKIND .or. &
+               leavesAtRest = .false.
+               if (present(normalBarotropicVelocity)) leavesAtRest = uIn == 0.0_RKIND .and. &
+                  normalBarotropicVelocity(iEdge)*edgeSignOnCell(i, iCell) < 0.0_RKIND
+               if ( leavesAtRest ) then
+                  wettingVelocityFactor(k, iEdge) = 1.0_RKIND
+               else if ( uIn < 0.0_RKIND .or. &
                     (uIn == 0.0_RKIND .and. .not. present(normalBarotropicVelocity)) ) then
                   wettingVelocityFactor(k, iEdge) = 1.0_RKIND
                end if
@@ -1102,12 +1109,18 @@ contains
          do i = 1, nEdgesOnCell(iCell)
             iEdge = edgesOnCell(i, iCell)
             if (k <= maxLevelEdgeBot(iEdge) .and. k >= minLevelEdgeTop(iEdge)) then
-               ! in split-explicit, only outflow closes the edge: a layer at
-               ! rest stays open, so an edge closed in the step before can
-               ! reopen.  RK4, which passes no barotropic velocity, also
-               ! closes edges without flow.
+               ! In split-explicit, a layer at rest closes where the
+               ! barotropic flow leaves the cell and stays open otherwise,
+               ! so an edge closed in the step or iteration before can
+               ! reopen to let water in.  RK4, which passes no barotropic
+               ! velocity, closes all edges without flow.
                uIn = normalVelocity(k, iEdge) * edgeSignOnCell(i, iCell)
-               if ( uIn < 0.0_RKIND .or. &
+               leavesAtRest = .false.
+               if (present(normalBarotropicVelocity)) leavesAtRest = uIn == 0.0_RKIND .and. &
+                  normalBarotropicVelocity(iEdge)*edgeSignOnCell(i, iCell) < 0.0_RKIND
+               if ( leavesAtRest ) then
+                  wettingVelocityFactor(k, iEdge) = 1.0_RKIND
+               else if ( uIn < 0.0_RKIND .or. &
                     (uIn == 0.0_RKIND .and. .not. present(normalBarotropicVelocity)) ) then
                   wettingVelocityFactor(k, iEdge) = 1.0_RKIND - &
                   tanh(50.0_RKIND * (layerThicknessTmp - hRampMin)/hRampMin)
