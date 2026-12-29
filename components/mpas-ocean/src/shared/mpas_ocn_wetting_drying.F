@@ -835,7 +835,7 @@ contains
           if ( .not. config_use_ssh_gradient_wetting_drying ) then
              call ocn_wetting_velocity_factor_on_cell_edges( &
                       wettingVelocityFactor, layerThicknessCell(k, iCell), normalVelocity, iCell, k, &
-                      normalBarotropicVelocity)
+                      normalBarotropicVelocity, rampKeepsClosed=.true.)
           end if
         end do
       end do
@@ -1029,7 +1029,7 @@ contains
 !
 !-----------------------------------------------------------------------
    subroutine ocn_wetting_velocity_factor_on_cell_edges(wettingVelocityFactor, layerThicknessTmp, normalVelocity, iCell, k, &
-                                                        normalBarotropicVelocity)!{{{
+                                                        normalBarotropicVelocity, rampKeepsClosed)!{{{
 
       !-----------------------------------------------------------------
       !
@@ -1052,6 +1052,13 @@ contains
       real (kind=RKIND), dimension(:), intent(in), optional :: &
          normalBarotropicVelocity !< Input: barotropic velocity on edges
 
+      logical, intent(in), optional :: &
+         rampKeepsClosed      !< Input: whether the ramp can only close an
+                              !< edge further, not open one that the other
+                              !< cell closed.  Only for callers that reset
+                              !< wettingVelocityFactor before each pass over
+                              !< the cells (default is false)
+
       !-----------------------------------------------------------------
       !
       ! input/output variables
@@ -1070,9 +1077,13 @@ contains
       integer :: i, iEdge
 
       real (kind=RKIND) :: hCrit, hRampMin, uIn
+      real (kind=RKIND) :: rampFactor
       logical :: leavesAtRest ! at rest, with the barotropic flow leaving
+      logical :: keepClosed
 
       hCrit = config_drying_min_cell_height
+      keepClosed = .false.
+      if (present(rampKeepsClosed)) keepClosed = rampKeepsClosed
 
       ! if layer thickness is too small, limit divergence flux outwards with
       ! opposite velocity
@@ -1122,8 +1133,10 @@ contains
                   wettingVelocityFactor(k, iEdge) = 1.0_RKIND
                else if ( uIn < 0.0_RKIND .or. &
                     (uIn == 0.0_RKIND .and. .not. present(normalBarotropicVelocity)) ) then
-                  wettingVelocityFactor(k, iEdge) = 1.0_RKIND - &
+                  rampFactor = 1.0_RKIND - &
                   tanh(50.0_RKIND * (layerThicknessTmp - hRampMin)/hRampMin)
+                  if (keepClosed) rampFactor = max(rampFactor, wettingVelocityFactor(k, iEdge))
+                  wettingVelocityFactor(k, iEdge) = rampFactor
                   if ( normalVelocity(k, iEdge) * edgeSignOnCell(i, iCell) < 0.0_RKIND .and. &
                        abs(normalVelocity(k, iEdge)) * &
                        (1.0_RKIND - wettingVelocityFactor(k, iEdge)) < rampMinVelocity ) then
