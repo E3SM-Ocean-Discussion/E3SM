@@ -114,6 +114,7 @@ module ocn_core_interface
       logical, pointer :: initModeActive
       logical, pointer :: thicknessFilterActive
       logical, pointer :: splitTimeIntegratorActive
+      logical, pointer :: layerDryingLimitPKGActive
       logical, pointer :: semiImplicitTimePKGActive
       logical, pointer :: splitAB2TimeIntegratorActive
       logical, pointer :: windStressBulkPKGActive
@@ -164,6 +165,8 @@ module ocn_core_interface
       logical, pointer :: config_use_tracerGroup_idealAge_forcing
       logical, pointer :: config_use_tracerGroup_ttd_forcing
 
+      logical, pointer :: config_use_wetting_drying
+      logical, pointer :: config_zero_drying_velocity
       logical, pointer :: config_use_freq_filtered_thickness
       logical, pointer :: config_use_frazil_ice_formation
       logical, pointer :: config_use_tidal_forcing
@@ -240,6 +243,24 @@ module ocn_core_interface
             splitTimeIntegratorActive = .true.
          end if
       endif
+
+      !
+      ! test for limiting drying layer by layer in split explicit,
+      ! layerDryingLimitPKG
+      !
+      call mpas_pool_get_package(packagePool, 'layerDryingLimitPKGActive', layerDryingLimitPKGActive)
+      call mpas_pool_get_config(configPool, 'config_use_wetting_drying', config_use_wetting_drying)
+      call mpas_pool_get_config(configPool, 'config_zero_drying_velocity', config_zero_drying_velocity)
+      call mpas_pool_get_config(configPool, 'config_use_land_ice_pressure', config_use_land_ice_pressure)
+      if ( forwardModeActive ) then
+         if (config_time_integrator == trim('split_explicit') .and. &
+             config_use_wetting_drying .and. &
+             config_zero_drying_velocity .and. &
+             config_use_land_ice_pressure) then
+            layerDryingLimitPKGActive = .true.
+         end if
+      endif
+
       call mpas_pool_get_package(packagePool, 'semiImplicitTimePKGActive', semiImplicitTimePKGActive)
       if ( forwardModeActive ) then
          if (config_time_integrator == trim('split_implicit') ) then
