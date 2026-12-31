@@ -600,7 +600,7 @@ contains
 
                ! linearized equaiton for the S and p dependent potential freezing temperature
                landIceInterfaceTracers(indexIT,iCell) = ocn_freezing_temperature( &
-                  salinity=landIceBoundaryLayerTracers(indexBLT,iCell), &
+                  salinity=landIceBoundaryLayerTracers(indexBLS,iCell), &
                   pressure=landIcePressure(iCell), &
                   inLandIceCavity=.true.)
 
