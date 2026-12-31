@@ -244,6 +244,7 @@ module ocn_time_integration_split
          wettingVelocityBarotropicSubcycleOther ! factor, other time level
 
       real (kind=RKIND), dimension(:,:), pointer :: &
+         dryingLimitOpenFraction,     &! layerOpen from the previous step
          normalBaroclinicVelocityCur, &! baroclinic vel at current time
          normalBaroclinicVelocityNew, &! baroclinic vel at new     time
          normalVelocityCur,           &! full velocity  at current time
@@ -702,6 +703,18 @@ module ocn_time_integration_split
          allocate(layerClosed(nVertLevels, nEdgesAll + 1), &
                   bclVelSave(nVertLevels, nEdgesAll + 1), &
                   ubDecide(nEdgesAll + 1))
+
+      ! Split the velocity again on edges where the previous step closed or
+      ! slowed a layer.  In unsplit runs, the barotropic velocity is zero.
+      if (layerDryingLimit .and. .not. unsplit) then
+         call mpas_pool_get_subpool(block%structs, 'diagnostics', &
+                                                    diagnosticsPool)
+         call mpas_pool_get_array(diagnosticsPool, &
+                                  'dryingLimitOpenFraction', &
+                                   dryingLimitOpenFraction)
+         call ocn_split_velocity_after_drying_limit(domain, statePool, &
+                 dryingLimitOpenFraction, layerThickEdgeFlux)
+      end if
 
       do splitExplicitStep = 1, numTSIterations
 
@@ -2835,6 +2848,19 @@ module ocn_time_integration_split
 
       if (config_split_pv_coriolis) &
          deallocate(btrCoriolisWeights, normalBarotropicVelocityRef)
+
+      ! Save the open fraction of each layer for the next step's split
+      if (layerDryingLimit .and. .not. unsplit) then
+         !$omp parallel
+         !$omp do schedule(runtime)
+         do iEdge = 1, nEdgesAll
+            dryingLimitOpenFraction(:,iEdge) = layerOpen(:,iEdge)
+         end do
+         !$omp end do
+         !$omp end parallel
+         call mpas_dmpar_field_halo_exch(domain, 'dryingLimitOpenFraction')
+      end if
+
       deallocate(layerOpen, openFraction)
       if (layerDryingLimit) deallocate(layerClosed, bclVelSave, ubDecide)
 
@@ -3536,6 +3562,112 @@ module ocn_time_integration_split
       self_attraction_and_loading_beta = config_self_attraction_and_loading_beta
 
    end subroutine ocn_time_integration_split_init!}}}
+
+!***********************************************************************
+!
+!  routine ocn_split_velocity_after_drying_limit
+!
+!> \brief   Split the velocity where the drying limit acted
+!> \details
+!>  At the end of a step, the per-layer drying limit scales the full
+!>  velocity of each layer, u_k, by the layer's open fraction, a_k, but the
+!>  barotropic velocity, ub, isn't scaled.  Taking all of ub out of a closed
+!>  layer at the start of the next step would give it a baroclinic velocity
+!>  of -ub, which drives a current that isn't in the full velocity.
+!>
+!>  On edges where the limit closed or slowed a layer, this routine resets
+!>  ub to the mean of the full velocity over the open part of the layers,
+!>    ub = sum(a_k*h_k*u_k)/sum(a_k*h_k),
+!>  where h_k is the flux thickness, or to zero if every layer was closed.
+!>  It then takes out of each layer only the share of ub that the layer
+!>  carries,
+!>    u'_k = u_k - a_k*ub.
+!>  Edges where the limit didn't act are unchanged.
+!
+!-----------------------------------------------------------------------
+
+   subroutine ocn_split_velocity_after_drying_limit(domain, statePool, &
+                 openFraction, fluxThickness)!{{{
+
+      type (domain_type), intent(inout) :: domain
+      type (mpas_pool_type), intent(inout) :: &
+         statePool      !< Input/Output: holds the velocities
+      real (kind=RKIND), dimension(:,:), intent(in) :: &
+         openFraction,  &!< Input: open fraction of layers, previous step
+         fluxThickness   !< Input: flux thickness of layers at edges
+
+      integer :: iEdge, k, kmin, kmax
+      real (kind=RKIND) :: fluxSum, thicknessSum, openThicknessSum
+      real (kind=RKIND), dimension(:), pointer :: &
+         normalBarotropicVelocity
+      real (kind=RKIND), dimension(:,:), pointer :: &
+         normalVelocity, &
+         normalBaroclinicVelocityCur, &
+         normalBaroclinicVelocityNew, &
+         wettingVelocityBaroclinic
+
+      call mpas_pool_get_array(statePool, 'normalVelocity', &
+                                           normalVelocity, 1)
+      call mpas_pool_get_array(statePool, 'normalBarotropicVelocity', &
+                                           normalBarotropicVelocity, 1)
+      call mpas_pool_get_array(statePool, 'normalBaroclinicVelocity', &
+                                           normalBaroclinicVelocityCur, 1)
+      call mpas_pool_get_array(statePool, 'normalBaroclinicVelocity', &
+                                           normalBaroclinicVelocityNew, 2)
+      call mpas_pool_get_array(statePool, 'wettingVelocityBaroclinic', &
+                                           wettingVelocityBaroclinic, 1)
+
+      !$omp parallel
+      !$omp do schedule(runtime) &
+      !$omp private(k, kmin, kmax, fluxSum, thicknessSum, openThicknessSum)
+      do iEdge = 1, nEdgesOwned
+         kmin = minLevelEdgeBot(iEdge)
+         kmax = maxLevelEdgeTop(iEdge)
+         if (kmax < kmin) cycle
+         if (all(openFraction(kmin:kmax,iEdge) >= 1.0_RKIND)) cycle
+
+         fluxSum = 0.0_RKIND
+         thicknessSum = 0.0_RKIND
+         openThicknessSum = 0.0_RKIND
+         do k = kmin, kmax
+            fluxSum = fluxSum + openFraction(k,iEdge)* &
+                      fluxThickness(k,iEdge)*normalVelocity(k,iEdge)
+            thicknessSum = thicknessSum + fluxThickness(k,iEdge)
+            openThicknessSum = openThicknessSum + &
+                      openFraction(k,iEdge)*fluxThickness(k,iEdge)
+         end do
+         if (openThicknessSum > 1.0e-10_RKIND*thicknessSum) then
+            normalBarotropicVelocity(iEdge) = fluxSum/openThicknessSum
+         else
+            normalBarotropicVelocity(iEdge) = 0.0_RKIND
+         end if
+      end do
+      !$omp end do
+      !$omp end parallel
+
+      call mpas_dmpar_field_halo_exch(domain, 'normalBarotropicVelocity', &
+                                      timeLevel=1)
+
+      !$omp parallel
+      !$omp do schedule(runtime) private(k, kmin, kmax)
+      do iEdge = 1, nEdgesAll
+         kmin = minLevelEdgeBot(iEdge)
+         kmax = maxLevelEdgeTop(iEdge)
+         if (kmax < kmin) cycle
+         if (all(openFraction(kmin:kmax,iEdge) >= 1.0_RKIND)) cycle
+
+         do k = kmin, kmax
+            normalBaroclinicVelocityCur(k,iEdge) = normalVelocity(k,iEdge) &
+               - openFraction(k,iEdge)*normalBarotropicVelocity(iEdge)
+            normalBaroclinicVelocityNew(k,iEdge) = &
+               wettingVelocityBaroclinic(k,iEdge)* &
+               normalBaroclinicVelocityCur(k,iEdge)
+         end do
+      end do
+      !$omp end do
+      !$omp end parallel
+
+   end subroutine ocn_split_velocity_after_drying_limit!}}}
 
 !***********************************************************************
 

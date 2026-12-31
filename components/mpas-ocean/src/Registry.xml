@@ -1989,6 +1989,7 @@
 		<package name="variableShortwave" description="This package includes variables required to compute spatially variable shortwave extinction coefficients"/>
 
 		<package name="splitTimeIntegrator" description="This package includes variables required for either the split or unsplit explicit time integrators."/>
+		<package name="layerDryingLimitPKG" description="This package includes variables required to limit drying layer by layer under land ice with the split explicit time integrator."/>
 		<package name="splitAB2TimeIntegrator" description="This package includes variables required for the split explicit AB2 time integrators."/>
 		<package name="semiImplicitTimePKG" description="This package includes variables required for split-implicit time integrators."/>
 		<package name="thicknessFilter" description="This package includes variables required for frequency filtered thickness."/>
@@ -2312,6 +2313,7 @@
 			<var name="normalBarotropicVelocity"/>
 			<var name="wettingVelocityBaroclinic" packages="splitTimeIntegrator"/>
 			<var name="wettingVelocityBarotropicSubcycle" packages="splitTimeIntegrator"/>
+			<var name="dryingLimitOpenFraction" packages="layerDryingLimitPKG"/>
 			<var name="vertCoordMovementWeights"/>
                         <var name="totalParamEddyEnergy" packages="gmGeometric" />
 			<var name="xtime"/>
@@ -3357,6 +3359,10 @@
 		<var name="wettingVelocityFactor" type="real" dimensions="nVertLevels nEdges Time"
 			 description="Scaling factor for normalVelocity and its tendency to prevent drying of cell between 0 (no scaling) and 1 (normalVelocity and tendency set to 0)."
 			 packages="forwardMode"
+		/>
+		<var name="dryingLimitOpenFraction" type="real" dimensions="nVertLevels nEdges Time" units="unitless" default_value="1.0"
+			 description="Fraction of the flow through a layer at an edge that the per-layer drying limit allowed in the previous split-explicit time step, between 0 (the layer was closed) and 1 (no limiting). The next step uses it to split the velocity into barotropic and baroclinic parts."
+			 packages="layerDryingLimitPKG"
 		/>
 		<var name="vertAleTransportTop" type="real" dimensions="nVertLevelsP1 nCells Time" units="m s^-1"
 			 description="vertical transport through the layer interface at the top of the cell"
