@@ -212,6 +212,10 @@ module ocn_time_integration_split
          openFraction,      &! open share of the column flux thickness
          ubDecide            ! ub that keeps a layer at rest open
 
+      ! layers at rest because the drying limit closed them in an earlier
+      ! iteration of this step
+      logical, dimension(:,:), allocatable :: layerWasClosed
+
       logical :: layerDryingLimit ! limit drying layer by layer
       real (kind=RKIND) :: openThicknessSum, openFluxSum, ubRef
 
@@ -702,6 +706,7 @@ module ocn_time_integration_split
       if (layerDryingLimit) &
          allocate(layerClosed(nVertLevels, nEdgesAll + 1), &
                   bclVelSave(nVertLevels, nEdgesAll + 1), &
+                  layerWasClosed(nVertLevels, nEdgesAll + 1), &
                   ubDecide(nEdgesAll + 1))
 
       ! Split the velocity again on edges where the previous step closed or
@@ -850,6 +855,13 @@ module ocn_time_integration_split
          ! the latest predicted thickness and the latest velocity, as in
          ! RK4, and the open share of each column's flux thickness
          if (layerDryingLimit) then
+            if (splitExplicitStep == 1) then
+               layerWasClosed(:,:) = .false.
+            else
+               layerWasClosed(:,1:nEdgesAll) = &
+                  layerClosed(:,1:nEdgesAll) >= 1.0_RKIND .and. &
+                  normalVelocityNew(:,1:nEdgesAll) == 0.0_RKIND
+            end if
             layerClosed(:,:) = 0.0_RKIND
             ! A layer at rest on an edge stays open where the barotropic
             ! flow enters its drying cell, so a closed edge can reopen:
@@ -2017,6 +2029,17 @@ module ocn_time_integration_split
             !$omp         thicknessSum, normalVelocityCorrection)
             do iEdge = 1, nEdges
 
+               ! The diagnostics took the thicker of the two layers where
+               ! a layer was at rest.  Where the drying limit had closed
+               ! such a layer and it has reopened, take the thickness
+               ! upwind of the flow it will carry instead.
+               if (layerDryingLimit .and. &
+                   thickEdgeFluxChoice == thickEdgeFluxUpwind) &
+                  call ocn_reopened_flux_thickness(iEdge, &
+                     layerOpen(:,iEdge), layerWasClosed(:,iEdge), &
+                     uTemp(:,iEdge), barotropicThicknessFlux(iEdge), &
+                     layerThicknessNew, sshNew, layerThickEdgeFlux(:,iEdge))
+
                ! The layer fluxes use the flux thickness from the
                ! diagnostics, which also built wctEdge and the barotropic
                ! flux, as RK4 does; layers that would run dry are closed by
@@ -2862,7 +2885,8 @@ module ocn_time_integration_split
       end if
 
       deallocate(layerOpen, openFraction)
-      if (layerDryingLimit) deallocate(layerClosed, bclVelSave, ubDecide)
+      if (layerDryingLimit) &
+         deallocate(layerClosed, bclVelSave, layerWasClosed, ubDecide)
 
       !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
       ! END large iteration loop
@@ -3668,6 +3692,116 @@ module ocn_time_integration_split
       !$omp end parallel
 
    end subroutine ocn_split_velocity_after_drying_limit!}}}
+
+!***********************************************************************
+!
+!  routine ocn_reopened_flux_thickness
+!
+!> \brief   Upwind flux thickness of layers that reopen within a step
+!> \details
+!>  With upwinding, a layer at rest on an edge gets the thicker of the two
+!>  neighboring layers as its flux thickness, because its velocity has no
+!>  direction.  The drying limit can stop a layer in one iteration of a
+!>  step and reopen it in the next.  If the reopened layer then flows out of
+!>  the thin cell, that thickness takes far more water than the layer holds.
+!>
+!>  For these layers, this routine takes the thickness upwind of the
+!>  transport velocity instead, as ocn_diagnostic_solve_layerThicknessEdge
+!>  would.  The transport velocity includes the correction that makes the
+!>  layers carry the barotropic flux, which itself depends on the flux
+!>  thickness, so the direction is found in two passes.  A layer whose
+!>  direction still changes after them gets the thinner of the two layers.
+!>  The caller computes the correction from the thicknesses returned here,
+!>  so the layers still carry the barotropic flux.
+!
+!-----------------------------------------------------------------------
+
+   subroutine ocn_reopened_flux_thickness(iEdge, openShare, wasClosed, &
+                                          uLayer, barotropicFlux, &
+                                          layerThickness, ssh, &
+                                          fluxThickness)!{{{
+
+      integer, intent(in) :: iEdge
+      real (kind=RKIND), dimension(:), intent(in) :: &
+         openShare,   &!< Input: open share of each layer
+         uLayer        !< Input: velocity of each layer if open
+      logical, dimension(:), intent(in) :: &
+         wasClosed     !< Input: at rest because the drying limit closed it
+      real (kind=RKIND), intent(in) :: &
+         barotropicFlux !< Input: thickness flux the layers must carry
+      real (kind=RKIND), dimension(:,:), intent(in) :: &
+         layerThickness !< Input: thickness the flux thickness came from
+      real (kind=RKIND), dimension(:), intent(in) :: &
+         ssh            !< Input: sea surface height that goes with it
+      real (kind=RKIND), dimension(:), intent(inout) :: &
+         fluxThickness  !< Input/Output: flux thickness of each layer
+
+      integer :: k, kmin, kmax, cell1, cell2, pass
+      real (kind=RKIND) :: correction, fluxSum, thicknessSum, h1, h2, hNew
+      real (kind=RKIND) :: upwindShare, capInto1, capInto2, capRampWidth
+      real (kind=RKIND), dimension(size(fluxThickness)) :: uTransport
+
+      kmin = minLevelEdgeBot(iEdge)
+      kmax = maxLevelEdgeTop(iEdge)
+      if (kmax < kmin) return
+      if (.not. any(wasClosed(kmin:kmax) .and. &
+                    openShare(kmin:kmax) > 0.0_RKIND)) return
+      cell1 = cellsOnEdge(1,iEdge)
+      cell2 = cellsOnEdge(2,iEdge)
+
+      upwindShare = 1.0_RKIND
+      if (config_use_spatially_variable_upwind) &
+         upwindShare = upwindFactor(iEdge)
+
+      ! the cap on the thickness of flow into a thin column
+      capInto1 = 0.0_RKIND
+      capInto2 = 0.0_RKIND
+      if (config_thin_film_cap_inflow_thickness) then
+         capRampWidth = max(config_spatially_variable_upwind_hmax - &
+                            config_spatially_variable_upwind_hmin, &
+                            1.0e-10_RKIND)
+         capInto1 = min(1.0_RKIND, max(0.0_RKIND, &
+            (config_spatially_variable_upwind_hmax - &
+             (bottomDepth(cell1) + ssh(cell1)))/capRampWidth))
+         capInto2 = min(1.0_RKIND, max(0.0_RKIND, &
+            (config_spatially_variable_upwind_hmax - &
+             (bottomDepth(cell2) + ssh(cell2)))/capRampWidth))
+      end if
+
+      uTransport(kmin:kmax) = uLayer(kmin:kmax)
+      do pass = 1, 3
+         do k = kmin, kmax
+            if (.not. wasClosed(k) .or. openShare(k) <= 0.0_RKIND) cycle
+            h1 = layerThickness(k,cell1)
+            h2 = layerThickness(k,cell2)
+            if (uTransport(k) > 0.0_RKIND) then
+               hNew = h1 - capInto2*(h1 - min(h1, h2))
+            else if (uTransport(k) < 0.0_RKIND) then
+               hNew = h2 - capInto1*(h2 - min(h1, h2))
+            else
+               hNew = max(h1, h2)
+            end if
+            hNew = upwindShare*hNew + &
+               (1.0_RKIND - upwindShare)*0.5_RKIND*(h1 + h2)
+            ! if the direction changed again, the thinner layer is safe
+            ! both ways
+            if (pass == 3 .and. hNew /= fluxThickness(k)) hNew = min(h1, h2)
+            fluxThickness(k) = hNew
+         end do
+         if (pass == 3) exit
+
+         fluxSum = 0.0_RKIND
+         thicknessSum = 0.0_RKIND
+         do k = kmin, kmax
+            fluxSum = fluxSum + openShare(k)*fluxThickness(k)*uLayer(k)
+            thicknessSum = thicknessSum + openShare(k)*fluxThickness(k)
+         end do
+         correction = useVelocityCorrection*(barotropicFlux - fluxSum)/ &
+                      max(thicknessSum, 1.0e-20_RKIND)
+         uTransport(kmin:kmax) = uLayer(kmin:kmax) + correction
+      end do
+
+   end subroutine ocn_reopened_flux_thickness!}}}
 
 !***********************************************************************
 
