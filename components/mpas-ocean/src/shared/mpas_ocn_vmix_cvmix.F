@@ -67,6 +67,11 @@ module ocn_vmix_cvmix
    logical :: lnonzero_surf_nonlocal, cvmixOn, cvmixConvectionOn, cvmixKPPOn
    real (kind=RKIND) :: backgroundVisc, backgroundDiff
 
+   logical :: thinFilmViscOn              ! raise the viscosity in thin columns
+   real (kind=RKIND) :: thinFilmViscConstant, & ! full thin-film viscosity (m2/s)
+                        thinFilmViscHMin,     & ! mean layer thickness at or below which it is full (m)
+                        thinFilmViscHMax        ! mean layer thickness at or above which it is zero (m)
+
    integer :: cvmixBackgroundChoice        ! user choice of cvmix background scheme
 
    integer, parameter ::                 & ! supported cvmix background schemes
@@ -165,6 +170,7 @@ contains
       real (kind=RKIND) :: x, bulkRichardsonNumberStop, sfc_layer_depth
       real (kind=RKIND) :: normalVelocityAv, delU2, areaSum, blTemp,tangentialVelocityAv
       real (kind=RKIND) :: sigma
+      real (kind=RKIND) :: columnThickness, meanLayerThickness, thinFilmVisc
       real (kind=RKIND), dimension(:), allocatable :: Nsqr_iface, turbulentScalarVelocityScale, &
                                                       deltaVelocitySquared, normalVelocitySum, &
                                                       potentialDensitySum, RiTemp,              &
@@ -871,6 +877,37 @@ contains
       end do ! kpp_stage
       call mpas_timer_stop('cvmix cell loop')
 
+      ! In thin columns, raise the viscosity on the interior interfaces to the
+      ! thin-film viscosity, at its full value where the column's mean layer
+      ! thickness is at or below hmin and falling linearly to zero at hmax
+      if (thinFilmViscOn) then
+         nCells = nCellsArray( size(nCellsArray) )
+         !$omp parallel
+         !$omp do schedule(runtime) private(k, columnThickness, meanLayerThickness, thinFilmVisc)
+         do iCell = 1, nCells
+            if (maxLevelCell(iCell) < minLevelCell(iCell)) cycle
+            columnThickness = 0.0_RKIND
+            do k = minLevelCell(iCell), maxLevelCell(iCell)
+               columnThickness = columnThickness + layerThickness(k, iCell)
+            end do
+            meanLayerThickness = columnThickness / &
+               real(maxLevelCell(iCell) - minLevelCell(iCell) + 1, RKIND)
+            if (meanLayerThickness >= thinFilmViscHMax) cycle
+            if (meanLayerThickness <= thinFilmViscHMin) then
+               thinFilmVisc = thinFilmViscConstant
+            else
+               thinFilmVisc = thinFilmViscConstant * &
+                  (thinFilmViscHMax - meanLayerThickness) / &
+                  (thinFilmViscHMax - thinFilmViscHMin)
+            end if
+            do k = minLevelCell(iCell) + 1, maxLevelCell(iCell)
+               vertViscTopOfCell(k, iCell) = max(vertViscTopOfCell(k, iCell), thinFilmVisc)
+            end do
+         end do
+         !$omp end do
+         !$omp end parallel
+      end if
+
       ! dellocate cmvix variables
       deallocate(cvmix_variables % Mdiff_iface)
       deallocate(cvmix_variables % Tdiff_iface)
@@ -945,6 +982,27 @@ contains
       backgroundDiff = config_cvmix_background_diffusion
       cvmixConvectionOn = config_use_cvmix_convection
       cvmixKPPOn = config_use_cvmix_kpp
+
+      ! the thin-film viscosity applies only with wetting and drying
+      thinFilmViscOn = config_use_thin_film_viscosity .and. config_use_wetting_drying
+      thinFilmViscConstant = config_thin_film_viscosity_constant
+      thinFilmViscHMin = config_thin_film_viscosity_hmin
+      thinFilmViscHMax = config_thin_film_viscosity_hmax
+      if (thinFilmViscOn) then
+         if (.not. cvmixOn) then
+            call mpas_log_write('config_use_thin_film_viscosity requires config_use_cvmix ' // &
+                                'with wetting and drying: set config_use_cvmix = .true. ' // &
+                                'or config_use_thin_film_viscosity = .false.', MPAS_LOG_CRIT)
+            err = 1
+            return
+         end if
+         if (thinFilmViscHMax <= thinFilmViscHMin) then
+            call mpas_log_write('config_thin_film_viscosity_hmax must be greater than ' // &
+                                'config_thin_film_viscosity_hmin', MPAS_LOG_CRIT)
+            err = 1
+            return
+         end if
+      end if
 
       !
       ! only initialize if CVMix is turned on

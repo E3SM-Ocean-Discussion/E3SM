@@ -676,6 +676,10 @@
 <config_zero_drying_velocity_ramp>.false.</config_zero_drying_velocity_ramp>
 <config_zero_drying_velocity_ramp_hmin>1e-3</config_zero_drying_velocity_ramp_hmin>
 <config_zero_drying_velocity_ramp_hmax>2e-3</config_zero_drying_velocity_ramp_hmax>
+<config_use_thin_film_viscosity>.true.</config_use_thin_film_viscosity>
+<config_thin_film_viscosity_constant>1e-1</config_thin_film_viscosity_constant>
+<config_thin_film_viscosity_hmin>0.05</config_thin_film_viscosity_hmin>
+<config_thin_film_viscosity_hmax>10.0</config_thin_film_viscosity_hmax>
 <config_verify_not_dry>.false.</config_verify_not_dry>
 <config_drying_safety_height>1.0e-10</config_drying_safety_height>
 <config_use_subgrid_wetting_drying>.false.</config_use_subgrid_wetting_drying>
